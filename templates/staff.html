@@ -1,0 +1,685 @@
+{% extends "base.html" %}
+
+{% block title %}Manage Teachers{% endblock %}
+
+{% block header %}
+    <div class="flex-grow">
+        <h2 class="text-2xl font-bold text-white">Manage Teachers</h2>
+        <p class="text-sm text-gray-400">Onboard and manage your teaching staff.</p>
+    </div>
+{% endblock %}
+
+{% block content %}
+<div id="staff-page" class="glass-card rounded-2xl p-6 h-[calc(100vh-10rem)] flex flex-col">
+    <!-- Header -->
+    <div class="flex-shrink-0 flex flex-col md:flex-row justify-between items-center pb-4 mb-4 border-b border-gray-700 gap-4">
+        <div class="w-full md:w-auto flex-grow">
+            <input type="text" id="search-input" class="input-base text-sm" placeholder="Search by name or subject...">
+        </div>
+        <button id="add-teacher-btn"
+class="flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg 
+bg-[#7091E6] text-white font-medium shadow-sm 
+hover:bg-[#3D52A0] hover:shadow-md 
+transition-all duration-200">
+
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" 
+    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+    </svg>
+
+    Add New Teacher
+</button>
+    </div>
+
+    <!-- Table View -->
+    <div id="table-container" class="flex-grow overflow-auto">
+        <table id="teachers-table" class="w-full text-sm text-left">
+            <thead class="text-xs text-gray-400 uppercase bg-gray-800/50 sticky top-0">
+                <tr>
+                    <th scope="col" class="px-6 py-3">Full Name</th>
+                    <th scope="col" class="px-6 py-3">Teaches</th>
+                    <th scope="col" class="px-6 py-3">Max Weekly Hours</th>
+                    <th scope="col" class="px-6 py-3"></th>
+                </tr>
+            </thead>
+            <tbody>
+                <!-- JS will generate rows -->
+                 <tr id="placeholder-row" class="hidden">
+                    <td colspan="4" class="text-center py-10 text-gray-500">
+                        <svg class="mx-auto h-12 w-12" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-4.663M12 12A3.75 3.75 0 1012 4.5a3.75 3.75 0 000 7.5z" /></svg>
+                        <p class="mt-4 font-semibold">No teachers found.</p>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+
+<!-- ====== MODALS & TEMPLATES ====== -->
+<div id="form-modal" class="hidden fixed inset-0 bg-slate-950/55 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="modal-panel glass-card rounded-2xl w-full max-w-4xl transform transition-all opacity-0 -translate-y-10 shadow-2xl">
+        <form class="p-6 md:p-8" onsubmit="return false;">
+            <h2 class="text-2xl font-bold text-white mb-6 form-title">Add New Teacher</h2>
+            <input type="hidden" name="id">
+            
+            <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-6 items-start">
+                <!-- Left Column: Details -->
+                <div class="space-y-4">
+                    <div><label class="block text-sm font-medium text-gray-300 mb-1">Full Name</label><input type="text" name="full_name" class="input-base" required></div>
+                    <div><label class="block text-sm font-medium text-gray-300 mb-1">Email</label><input type="email" name="email" class="input-base" required></div>
+                    <div><label class="block text-sm font-medium text-gray-300 mb-1">Username</label><input type="text" name="username" class="input-base" required></div>
+                    <div><label class="block text-sm font-medium text-gray-300 mb-1">Max Weekly Hours</label><input type="number" name="max_weekly_hours" class="input-base" required></div>
+                </div>
+
+                <!-- Right Column: Subjects -->
+                <div class="space-y-3 flex flex-col">
+                     <div>
+                        <label class="block text-sm font-medium text-gray-300 mb-1">Teachable Subjects</label>
+                        <p class="text-sm teacher-picker-help">Search and pick one or more subjects for this teacher.</p>
+                     </div>
+                     <div class="relative">
+                         <input type="text" id="subject-search" class="input-base w-full pr-10" placeholder="Search subjects..." autocomplete="off">
+                         <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+                             <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                             </svg>
+                         </div>
+                         <div id="subjects-dropdown" class="hidden absolute z-10 w-full mt-2 rounded-xl shadow-xl max-h-60 overflow-y-auto">
+                             <!-- Options will be dynamically inserted here -->
+                         </div>
+                     </div>
+                     <div id="selected-subjects" class="flex flex-wrap gap-2 min-h-[52px] p-3 rounded-xl border">
+                         <!-- Selected subjects will be displayed here -->
+                     </div>
+                </div>
+            </div>
+
+            <div class="modal-actions flex justify-end gap-x-3 pt-6 mt-6 border-t border-gray-700">
+                <button type="button" class="cancel-btn btn-secondary action-btn">Cancel</button>
+                <button type="submit" class="save-btn btn-primary action-btn">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Other Modals (Toast, Confirm) -->
+<div id="toast" class="fixed top-5 right-5 bg-green-600 text-white py-2 px-5 rounded-lg shadow-lg text-sm transition-all opacity-0 transform translate-x-10 z-50" role="alert"></div>
+<div id="confirm-modal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center">
+    <div class="glass-card rounded-lg p-6 w-full max-w-sm text-center">
+        <h3 class="text-lg font-bold text-white mb-2">Are you sure?</h3>
+        <p id="confirm-text" class="text-sm text-gray-400 mb-6"></p>
+        <div class="flex justify-center gap-x-4">
+            <button id="confirm-cancel" class="btn-secondary px-6 py-2">Cancel</button>
+            <button id="confirm-delete" class="btn-danger px-6 py-2">Delete</button>
+        </div>
+    </div>
+</div>
+
+<style>
+    #staff-page {
+        background: #ffffff !important;
+        border-color: #c8d2ea !important;
+    }
+
+    #staff-page .border-gray-700 {
+        border-color: #d8def0 !important;
+    }
+
+    #staff-page .input-base,
+    #form-modal .input-base {
+        background: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
+        color: #111827 !important;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.5rem;
+        width: 100%;
+    }
+
+    #staff-page .input-base:focus,
+    #form-modal .input-base:focus {
+        outline: none;
+        border-color: #7091E6 !important;
+        box-shadow: 0 0 0 2px #EDE8F5;
+    }
+
+    #staff-page #teachers-table {
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+    #staff-page #teachers-table thead {
+        background: #e6ecff !important;
+    }
+
+    #staff-page #teachers-table th {
+        color: #3D52A0 !important;
+        font-weight: 700;
+        letter-spacing: 0;
+        border-bottom: 1px solid #d8def0;
+    }
+
+    #staff-page #teachers-table tbody tr {
+        background: #ffffff !important;
+    }
+
+    #staff-page #teachers-table tbody tr:nth-child(even) {
+        background: #f8faff !important;
+    }
+
+    #staff-page #teachers-table tbody tr:hover {
+        background: #edf2ff !important;
+    }
+
+    #staff-page #teachers-table td {
+        color: #1f2937 !important;
+        border-bottom: 1px solid #e1e7f5 !important;
+    }
+
+    #staff-page .teacher-name {
+        color: #111827 !important;
+        font-weight: 700;
+    }
+
+    #staff-page .teacher-email,
+    #staff-page .teacher-empty,
+    #staff-page .teacher-subject-empty {
+        color: #64748b !important;
+    }
+
+    #staff-page .subject-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.2rem 0.5rem;
+        border-radius: 999px;
+        background: #eef3ff;
+        color: #3D52A0;
+        font-size: 0.75rem;
+        font-weight: 600;
+    }
+
+    #staff-page .edit-btn {
+        color: #4f46e5 !important;
+    }
+
+    #staff-page .delete-btn {
+        color: #dc2626 !important;
+    }
+
+    #form-modal .modal-panel {
+        background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%) !important;
+        border-color: #c8d2ea !important;
+        max-height: min(90vh, 820px);
+        overflow: hidden;
+    }
+
+    #form-modal form {
+        max-height: min(90vh, 820px);
+        overflow-y: auto;
+    }
+
+    #form-modal .text-white {
+        color: #111827 !important;
+    }
+
+    #form-modal .text-gray-300 {
+        color: #475569 !important;
+    }
+
+    #form-modal .teacher-picker-help {
+        color: #64748b !important;
+    }
+
+    #form-modal .modal-actions {
+        position: sticky;
+        bottom: 0;
+        background: linear-gradient(180deg, rgba(248, 251, 255, 0) 0%, #f8fbff 22%, #f8fbff 100%);
+        z-index: 2;
+    }
+
+    #form-modal .action-btn {
+        min-width: 132px;
+        min-height: 46px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.75rem 1.2rem;
+        white-space: nowrap;
+        font-weight: 600;
+    }
+
+    #form-modal #subjects-dropdown {
+        background: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
+    }
+
+    #form-modal #subjects-dropdown .subject-option {
+        color: #0f172a !important;
+        padding: 0.85rem 1rem;
+        border-bottom: 1px solid #e2e8f0;
+    }
+
+    #form-modal #subjects-dropdown .subject-option:last-child {
+        border-bottom: 0;
+    }
+
+    #form-modal #subjects-dropdown .subject-option:hover {
+        background: #eef4ff !important;
+    }
+
+    #form-modal #selected-subjects {
+        background: #ffffff !important;
+        border-color: #cbd5e1 !important;
+    }
+
+    #form-modal #selected-subjects .subject-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.45rem 0.75rem;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1d4ed8;
+        font-size: 0.75rem;
+        font-weight: 700;
+    }
+
+    #form-modal #selected-subjects .empty-state {
+        color: #94a3b8 !important;
+        font-size: 0.9rem;
+    }
+
+    .dark #staff-page {
+        background: #1e293b !important;
+        border-color: #334155 !important;
+    }
+
+    .dark #staff-page .border-gray-700 {
+        border-color: #334155 !important;
+    }
+
+    .dark #staff-page .input-base,
+    .dark #form-modal .input-base {
+        background: #0f172a !important;
+        border-color: #334155 !important;
+        color: #e5e7eb !important;
+    }
+
+    .dark #staff-page .input-base::placeholder,
+    .dark #form-modal .input-base::placeholder {
+        color: #94a3b8;
+    }
+
+    .dark #staff-page #teachers-table thead {
+        background: #0f172a !important;
+    }
+
+    .dark #staff-page #teachers-table th {
+        color: #cbd5e1 !important;
+        border-bottom-color: #334155;
+    }
+
+    .dark #staff-page #teachers-table tbody tr {
+        background: #111827 !important;
+    }
+
+    .dark #staff-page #teachers-table tbody tr:nth-child(even) {
+        background: #162033 !important;
+    }
+
+    .dark #staff-page #teachers-table tbody tr:hover {
+        background: #22304a !important;
+    }
+
+    .dark #staff-page #teachers-table td {
+        color: #e5e7eb !important;
+        border-bottom-color: #334155 !important;
+    }
+
+    .dark #staff-page .teacher-name {
+        color: #f8fafc !important;
+    }
+
+    .dark #staff-page .teacher-email,
+    .dark #staff-page .teacher-empty,
+    .dark #staff-page .teacher-subject-empty {
+        color: #94a3b8 !important;
+    }
+
+    .dark #staff-page .subject-tag {
+        background: rgba(124, 58, 237, 0.22);
+        color: #ddd6fe;
+    }
+
+    .dark #staff-page .edit-btn {
+        color: #60a5fa !important;
+    }
+
+    .dark #staff-page .delete-btn {
+        color: #f87171 !important;
+    }
+
+    .dark #form-modal .glass-card,
+    .dark #confirm-modal .glass-card {
+        background: #1e293b !important;
+        border: 1px solid #334155 !important;
+    }
+
+    .dark #form-modal .modal-panel {
+        background: linear-gradient(180deg, #1e293b 0%, #162033 100%) !important;
+    }
+
+    .dark #form-modal .text-white,
+    .dark #confirm-modal .text-white {
+        color: #f8fafc !important;
+    }
+
+    .dark #form-modal .text-gray-300 {
+        color: #cbd5e1 !important;
+    }
+
+    .dark #confirm-modal .text-gray-400 {
+        color: #94a3b8 !important;
+    }
+
+    .dark #form-modal .teacher-picker-help {
+        color: #cbd5e1 !important;
+    }
+
+    .dark #form-modal .modal-actions {
+        background: linear-gradient(180deg, rgba(22, 32, 51, 0) 0%, #162033 22%, #162033 100%);
+    }
+
+    .dark #selected-subjects,
+    .dark #subjects-dropdown {
+        background: #0f172a !important;
+        border-color: #334155 !important;
+        color: #e5e7eb !important;
+    }
+
+    .dark #form-modal #subjects-dropdown .subject-option {
+        color: #e2e8f0 !important;
+        border-bottom-color: #1e293b;
+    }
+
+    .dark #subjects-dropdown .subject-option:hover {
+        background: #22304a !important;
+    }
+
+    .dark #form-modal #selected-subjects .subject-chip {
+        background: rgba(59, 130, 246, 0.18);
+        color: #bfdbfe;
+    }
+</style>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const API_BASE_URL = '/api/staff';
+
+    // --- Element Refs ---
+    const searchInput = document.getElementById('search-input');
+    const addTeacherBtn = document.getElementById('add-teacher-btn');
+    const tableBody = document.getElementById('teachers-table').querySelector('tbody');
+    const placeholderRow = document.getElementById('placeholder-row');
+    const formModal = document.getElementById('form-modal');
+    const modalContent = formModal.querySelector('.glass-card');
+
+    // --- State ---
+    let teachers = [];
+    let allSubjects = [];
+    let selectedSubjects = [];
+    let filteredSubjects = [];
+
+    // --- API & Data ---
+    async function apiRequest(endpoint, method = 'GET', body = null) {
+        try {
+            const options = { method, headers: { 'Content-Type': 'application/json' } };
+            if (body) options.body = JSON.stringify(body);
+            const response = await fetch(endpoint, options);
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.message || `HTTP error! status: ${response.status}`);
+            }
+            return result;
+        } catch (error) {
+            showToast(`Error: ${error.message}`, 'error');
+            return null;
+        }
+    }
+
+    async function loadInitialData() {
+        const [teachersData, subjectsData] = await Promise.all([
+            apiRequest(API_BASE_URL),
+            apiRequest(`${API_BASE_URL}/all_subjects`)
+        ]);
+        if (teachersData) teachers = teachersData.teachers;
+        if (subjectsData) allSubjects = subjectsData.subjects;
+        renderTable();
+    }
+
+    // --- Subject Dropdown Functions ---
+    function updateSubjectsDisplay() {
+        updateDropdown();
+        updateSelectedSubjects();
+    }
+
+    function updateDropdown() {
+        const dropdown = document.getElementById('subjects-dropdown');
+        const searchInput = document.getElementById('subject-search');
+        const searchTerm = searchInput.value.toLowerCase();
+        
+        // Filter subjects that are not already selected and match search term
+        const availableSubjects = allSubjects.filter(subject => 
+            !selectedSubjects.some(selected => selected.id === subject.id) &&
+            (subject.name.toLowerCase().includes(searchTerm) || subject.code.toLowerCase().includes(searchTerm))
+        );
+        
+        if (availableSubjects.length === 0) {
+            dropdown.innerHTML = '<div class="px-3 py-2 text-sm text-gray-500">No subjects found</div>';
+        } else {
+            dropdown.innerHTML = availableSubjects.map(subject => `
+                <div class="cursor-pointer text-sm subject-option" data-subject-id="${subject.id}">
+                    <span class="font-medium">${subject.name}</span>
+                    <span class="text-xs text-slate-500 ml-2">(${subject.code})</span>
+                </div>
+            `).join('');
+        }
+        
+        if (searchInput === document.activeElement) {
+            dropdown.classList.remove('hidden');
+        } else {
+            dropdown.classList.add('hidden');
+        }
+    }
+
+    function updateSelectedSubjects() {
+        const container = document.getElementById('selected-subjects');
+        if (selectedSubjects.length === 0) {
+            container.innerHTML = '<span class="empty-state">No subjects selected</span>';
+        } else {
+            container.innerHTML = selectedSubjects.map(subject => `
+                <span class="subject-chip">
+                    ${subject.name}
+                    <button type="button" class="remove-subject ml-1 hover:text-red-300" data-subject-id="${subject.id}">
+                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
+                </span>
+            `).join('');
+        }
+    }
+
+    function addSubject(subjectId) {
+        const subject = allSubjects.find(s => s.id == subjectId);
+        if (subject && !selectedSubjects.some(s => s.id == subjectId)) {
+            selectedSubjects.push(subject);
+            updateSubjectsDisplay();
+            document.getElementById('subject-search').value = '';
+        }
+    }
+
+    function removeSubject(subjectId) {
+        selectedSubjects = selectedSubjects.filter(s => s.id != subjectId);
+        updateSubjectsDisplay();
+    }
+
+    // --- Rendering & UI ---
+    function renderTable(filterText = '') {
+        tableBody.innerHTML = ''; 
+        const filteredTeachers = teachers.filter(t => 
+            t.full_name.toLowerCase().includes(filterText) ||
+            t.subjects.some(s => s.name.toLowerCase().includes(filterText))
+        );
+
+        if (filteredTeachers.length === 0) {
+            placeholderRow.classList.remove('hidden');
+            tableBody.appendChild(placeholderRow);
+        } else {
+             placeholderRow.classList.add('hidden');
+        }
+
+        filteredTeachers.forEach(teacher => {
+            const row = tableBody.insertRow();
+            row.className = 'teacher-row';
+
+            row.innerHTML = `
+                <td class="px-6 py-4"><span class="teacher-name">${teacher.full_name}</span><br><span class="teacher-email text-xs">${teacher.email}</span></td>
+                <td class="px-6 py-4"><div class="flex flex-wrap gap-1">${teacher.subjects.map(s => `<span class="subject-tag">${s.name}</span>`).join('') || '<span class="teacher-subject-empty text-xs">None</span>'}</div></td>
+                <td class="px-6 py-4">${teacher.max_weekly_hours}</td>
+                <td class="px-6 py-4 text-right">
+                    <button class="font-medium text-purple-400 hover:underline mr-4 edit-btn">Edit</button>
+                    <button class="font-medium text-red-500 hover:underline delete-btn">Delete</button>
+                </td>
+            `;
+            row.querySelector('.edit-btn').addEventListener('click', () => showForm(teacher));
+            row.querySelector('.delete-btn').addEventListener('click', () => confirmDeletion(teacher.id, teacher.full_name));
+        });
+    }
+
+    function showForm(data = {}) {
+        const isNew = !data.id;
+        const form = formModal.querySelector('form');
+        form.reset();
+        
+        form.querySelector('.form-title').textContent = isNew ? 'Add New Teacher' : `Editing: ${data.full_name}`;
+
+        // Populate form
+        if (!isNew) {
+            Object.keys(data).forEach(key => {
+                const input = form.querySelector(`[name="${key}"]`);
+                if (input) input.value = data[key];
+            });
+        }
+        
+        // Initialize selected subjects
+        selectedSubjects = !isNew && data.subjects ? [...data.subjects] : [];
+        filteredSubjects = [...allSubjects];
+        
+        // Populate dropdown and selected subjects display
+        updateSubjectsDisplay();
+
+
+        formModal.classList.remove('hidden');
+        setTimeout(() => modalContent.classList.add('opacity-100', 'translate-y-0'), 10);
+
+        form.querySelector('.save-btn').onclick = () => saveForm(form, data.id);
+        form.querySelector('.cancel-btn').onclick = hideForm;
+    }
+
+    function hideForm() {
+        modalContent.classList.remove('opacity-100', 'translate-y-0');
+        setTimeout(() => formModal.classList.add('hidden'), 200);
+    }
+
+    // --- Event Listeners ---
+    searchInput.addEventListener('input', (e) => renderTable(e.target.value.toLowerCase()));
+    addTeacherBtn.addEventListener('click', () => showForm());
+    
+    // Subject dropdown event listeners
+    document.addEventListener('click', (e) => {
+        if (e.target.id === 'subject-search') {
+            updateDropdown();
+        } else if (!e.target.closest('#subjects-dropdown') && !e.target.closest('#subject-search')) {
+            document.getElementById('subjects-dropdown').classList.add('hidden');
+        }
+    });
+
+    formModal.addEventListener('input', (e) => {
+        if (e.target.id === 'subject-search') {
+            updateDropdown();
+        }
+    });
+
+    formModal.addEventListener('click', (e) => {
+        const subjectOption = e.target.closest('.subject-option');
+        if (subjectOption) {
+            const subjectId = subjectOption.dataset.subjectId;
+            addSubject(subjectId);
+        } else if (e.target.closest('.remove-subject')) {
+            const button = e.target.closest('.remove-subject');
+            const subjectId = button.dataset.subjectId;
+            removeSubject(subjectId);
+        }
+    });
+
+    // --- Actions ---
+    async function saveForm(form, id) {
+        const formData = new FormData(form);
+        const payload = Object.fromEntries(formData.entries());
+        payload.max_weekly_hours = Number(payload.max_weekly_hours);
+        payload.subject_ids = selectedSubjects.map(s => s.id); // Get selected subjects
+
+        const result = await apiRequest(id ? `${API_BASE_URL}/${id}` : API_BASE_URL, id ? 'PUT' : 'POST', payload);
+        if (result) {
+            showToast(result.message, 'success');
+            hideForm();
+            await loadInitialData();
+        }
+    }
+
+    function confirmDeletion(id, name) {
+        const modal = document.getElementById('confirm-modal');
+        document.getElementById('confirm-text').textContent = `This will permanently delete "${name}". This action cannot be undone.`;
+        modal.classList.remove('hidden');
+
+        const deleteHandler = async () => {
+            const result = await apiRequest(`${API_BASE_URL}/${id}`, 'DELETE');
+            if (result) {
+                showToast(result.message, 'success');
+                teachers = teachers.filter(t => t.id !== id);
+                renderTable(searchInput.value.toLowerCase());
+            }
+            closeConfirm();
+        };
+
+        const closeConfirm = () => {
+            modal.classList.add('hidden');
+            document.getElementById('confirm-delete').removeEventListener('click', deleteHandler);
+            document.getElementById('confirm-cancel').removeEventListener('click', closeConfirm);
+        };
+
+        document.getElementById('confirm-delete').addEventListener('click', deleteHandler, { once: true });
+        document.getElementById('confirm-cancel').addEventListener('click', closeConfirm, { once: true });
+    }
+    
+    function showToast(message, type = 'success') {
+        const toast = document.getElementById('toast');
+        toast.textContent = message;
+        toast.className = `fixed top-5 right-5 text-white py-2 px-5 rounded-lg shadow-lg text-sm transition-all z-50`;
+        toast.classList.add(type === 'success' ? 'bg-green-600' : 'bg-red-600', 'opacity-100', 'translate-x-0');
+        setTimeout(() => {
+            toast.classList.remove('opacity-100', 'translate-x-0');
+            toast.classList.add('opacity-0', 'translate-x-10');
+        }, 3000);
+    }
+
+    // --- Initial Load ---
+    loadInitialData();
+});
+</script>
+{% endblock %}

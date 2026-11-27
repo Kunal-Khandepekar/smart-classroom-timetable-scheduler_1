@@ -1,0 +1,607 @@
+{% extends "base.html" %}
+
+{% block title %}
+{% if session.get('role') == 'student' %}
+Student Dashboard
+{% else %}
+Admin Dashboard
+{% endif %}
+{% endblock %}
+
+{% block header %}
+<div class="flex-grow">
+    <h2 class="text-2xl font-bold text-gray-800">
+        {% if session.get('role') == 'student' %}Student Dashboard{% else %}Admin Dashboard{% endif %}
+    </h2>
+    <p class="text-sm text-gray-500">
+        {% if session.get('role') == 'student' %}View your timetable and courses.{% else %}Manage your institution's
+        scheduling.{% endif %}
+    </p>
+</div>
+{% endblock %}
+
+{% block content %}
+
+<style>
+    /* QUICK ACTION FIX */
+    .quick-btn {
+        background: #ffffff;
+        border: 1px solid #e5e7eb;
+        border-radius: 12px;
+        padding: 16px;
+        text-align: center;
+        transition: all 0.25s ease;
+    }
+
+    .quick-btn span {
+        color: #111827;
+        font-weight: 600;
+    }
+
+    .quick-btn:hover {
+        background: #f9fafb;
+        transform: translateY(-3px);
+        box-shadow: 0 10px 20px rgba(0, 0, 0, 0.08);
+    }
+
+    .dark .quick-btn {
+        background: #0f172a !important;
+        border-color: #334155 !important;
+        box-shadow: none;
+    }
+
+    .dark .quick-btn span {
+        color: #f8fafc !important;
+    }
+
+    .dark .quick-btn:hover {
+        background: #1e293b !important;
+        border-color: #4b5f7a !important;
+        box-shadow: 0 12px 24px rgba(2, 6, 23, 0.35);
+    }
+
+    .dark .system-metric-card {
+        background: #0f172a !important;
+        border: 1px solid #334155;
+        box-shadow: none;
+    }
+
+    .dark .system-metric-card p:first-child {
+        color: #94a3b8 !important;
+    }
+
+    .dark .system-metric-card p:last-child {
+        color: #f8fafc !important;
+    }
+
+    .dark .system-conflict-card {
+        background: rgba(127, 29, 29, 0.28) !important;
+        border: 1px solid rgba(248, 113, 113, 0.32);
+        box-shadow: none;
+    }
+
+    .dark .system-conflict-card p:first-child {
+        color: #fca5a5 !important;
+    }
+
+    .dark .system-conflict-card p:last-child {
+        color: #fecaca !important;
+    }
+
+    .conflict-list-card {
+        border: 1px solid #fecaca;
+        background: #fff7f7;
+    }
+
+    .conflict-badge {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 9999px;
+        padding: 0.2rem 0.65rem;
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: capitalize;
+    }
+
+    .conflict-badge.teacher {
+        background: #dbeafe;
+        color: #1d4ed8;
+    }
+
+    .conflict-badge.classroom {
+        background: #ede9fe;
+        color: #6d28d9;
+    }
+
+    .conflict-badge.section {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    .conflict-change-card {
+        border: 1px dashed #cbd5e1;
+        background: #f8fafc;
+    }
+
+    .student-detail-card {
+        background: #ffffff;
+        border: 1px solid #e5e7eb;
+    }
+
+    .dark .student-detail-card {
+        background: #0f172a !important;
+        border-color: #334155 !important;
+    }
+
+    .dark .student-detail-card p,
+    .dark .student-detail-card h4,
+    .dark .student-detail-card span {
+        color: #e2e8f0 !important;
+    }
+</style>
+
+<div class="space-y-8">
+
+    <!-- Stats -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        {% if session.get('role') == 'student' %}
+        {% for title, value in [
+        ('My Batch', student_context.section_name or 'Not Assigned'),
+        ('Department', student_context.department_name or 'Not Assigned'),
+        ('Classes Scheduled', stats['classes_scheduled']),
+        ('Upcoming Exams', stats['upcoming_exams'])
+        ] %}
+        <div class="glass-card p-6 rounded-2xl">
+            <p class="text-sm text-gray-500">{{ title }}</p>
+            <p class="text-3xl font-bold text-gray-800">{{ value }}</p>
+        </div>
+        {% endfor %}
+        {% else %}
+        {% for title, key in [
+        ('Total Students', 'total_students'),
+        ('Active Teachers', 'teachers'),
+        ('Classes Scheduled', 'classes_scheduled'),
+        ('Subjects Active', 'subjects')
+        ] %}
+        <div class="glass-card p-6 rounded-2xl">
+            <p class="text-sm text-gray-500">{{ title }}</p>
+            <p class="text-3xl font-bold text-gray-800">{{ stats[key] }}</p>
+        </div>
+        {% endfor %}
+        {% endif %}
+    </div>
+
+    {% if session.get('role') == 'student' %}
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div class="glass-card p-6 rounded-2xl xl:col-span-2">
+            <h3 class="text-xl font-semibold text-gray-800 mb-4">My Overview</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="student-detail-card rounded-xl p-4">
+                    <p class="text-sm text-gray-500">Student</p>
+                    <p class="text-lg font-semibold text-gray-800 mt-1">{{ student_context.full_name }}</p>
+                </div>
+                <div class="student-detail-card rounded-xl p-4">
+                    <p class="text-sm text-gray-500">Subjects Active</p>
+                    <p class="text-lg font-semibold text-gray-800 mt-1">{{ stats['subjects'] }}</p>
+                </div>
+                <div class="student-detail-card rounded-xl p-4 md:col-span-2">
+                    <p class="text-sm text-gray-500">Next Exam</p>
+                    {% if student_context.next_exam %}
+                    <p class="text-lg font-semibold text-gray-800 mt-1">{{ student_context.next_exam.name }}</p>
+                    <p class="text-sm text-gray-500 mt-1">{{ student_context.next_exam.date.strftime('%d %b %Y, %I:%M %p') }}</p>
+                    {% else %}
+                    <p class="text-lg font-semibold text-gray-800 mt-1">No upcoming exam</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <div class="glass-card p-6 rounded-2xl">
+            <h3 class="text-xl font-semibold text-gray-800 mb-4">Upcoming Exams</h3>
+            <div class="space-y-3">
+                {% for exam in student_context.upcoming_exams %}
+                <div class="student-detail-card rounded-xl p-4">
+                    <p class="font-semibold text-gray-800">{{ exam.name }}</p>
+                    <p class="text-sm text-gray-500 mt-1">{{ exam.date.strftime('%d %b %Y, %I:%M %p') }}</p>
+                </div>
+                {% else %}
+                <div class="student-detail-card rounded-xl p-4 text-sm text-gray-500">
+                    No upcoming exam
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Quick Actions -->
+    {% if session.get('role') == 'admin' %}
+    <div class="glass-card p-6 rounded-2xl">
+        <h3 class="text-xl font-semibold text-gray-800 mb-2">Quick Actions</h3>
+        <p class="text-sm text-gray-500">Manage scheduling and classroom data.</p>
+
+        <div class="mt-4">
+            <button id="faker-dashboard-btn"
+                class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-semibold transition">
+                Generate Fake Data
+            </button>
+            <button id="reset-dashboard-btn"
+                class="ml-3 bg-gray-900 hover:bg-black text-white px-4 py-2 rounded-lg font-semibold transition">
+                Reset Everything
+            </button>
+        </div>
+        <div id="faker-log-panel" class="hidden mt-4 rounded-xl border border-gray-200 bg-gray-950 text-green-200 p-4 font-mono text-sm max-h-64 overflow-y-auto">
+            <div class="text-gray-400 mb-2">Terminal output</div>
+            <div id="faker-log-output" class="space-y-1 whitespace-pre-wrap"></div>
+        </div>
+
+        <!-- FIXED HERE -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-4 quick-actions">
+            {% for label, url in [
+            ('Manage Students', '/subjects'),
+            ('Generate Timetable', '/timetable'),
+            ('Schedule Exams', '/exams'),
+            ('Semesters', '/semesters'),
+            ('Subjects', '/subjects'),
+            ('Teachers', '/staff'),
+            ('Classrooms', '/classrooms'),
+            ('Batches', '/batches'),
+            ('Timetable', '/timetable'),
+            ('Exams', '/exams')
+            ] %}
+            <a href="{{ url }}" class="quick-btn">
+                <span>{{ label }}</span>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Recent Activity -->
+    {% if session.get('role') == 'admin' %}
+    <div class="glass-card p-6 rounded-2xl">
+        <h3 class="text-xl font-semibold text-gray-800 mb-2">Recent Activity</h3>
+        <p class="text-sm text-gray-500">Logs of timetable and user actions.</p>
+
+        <div class="space-y-4 mt-4">
+            {% for activity in activities %}
+            <div>
+                <p class="text-sm text-gray-800">{{ activity.message }}</p>
+                <p class="text-xs text-gray-500">{{ activity.time_ago }}</p>
+            </div>
+            {% else %}
+            <p class="text-sm text-gray-500">No recent activity.</p>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if session.get('role') == 'admin' %}
+    <!-- System -->
+    <div class="glass-card p-6 rounded-2xl">
+        <h3 class="text-xl font-semibold text-gray-800 mb-4">System Performance Overview</h3>
+
+        <div class="grid grid-cols-2 gap-4">
+
+            <div class="system-metric-card bg-white p-4 rounded-xl shadow">
+                <p class="text-sm text-gray-500">Total Classes</p>
+                <p class="text-xl font-bold" id="total_classes">0</p>
+            </div>
+
+            <div class="system-metric-card bg-white p-4 rounded-xl shadow">
+                <p class="text-sm text-gray-500">Total Teachers</p>
+                <p class="text-xl font-bold" id="total_teachers">0</p>
+            </div>
+
+            <div class="system-metric-card bg-white p-4 rounded-xl shadow">
+                <p class="text-sm text-gray-500">Total Classrooms</p>
+                <p class="text-xl font-bold" id="total_classrooms">0</p>
+            </div>
+
+            <div class="system-metric-card bg-white p-4 rounded-xl shadow">
+                <p class="text-sm text-gray-500">Avg Teacher Load</p>
+                <p class="text-xl font-bold" id="avg_load">0</p>
+            </div>
+
+            <div class="system-metric-card bg-white p-4 rounded-xl shadow col-span-2">
+                <p class="text-sm text-gray-500">Response Time</p>
+                <p class="text-xl font-bold" id="response_time">0 sec</p>
+            </div>
+
+            <button type="button" id="view-conflicts-btn" class="system-conflict-card bg-red-100 p-4 rounded-xl shadow col-span-2 text-left transition hover:shadow-md">
+                <p class="text-sm text-red-500">Conflicts Detected</p>
+                <p class="text-xl font-bold text-red-700" id="conflicts">0</p>
+                <p class="text-xs text-red-500 mt-1">Click to inspect conflict details</p>
+            </button>
+
+        </div>
+    </div>
+
+    <div id="conflict-panel" class="glass-card p-6 rounded-2xl hidden">
+        <div class="flex items-center justify-between gap-4 mb-4">
+            <div>
+                <h3 class="text-xl font-semibold text-gray-800">Conflict Details</h3>
+                <p class="text-sm text-gray-500">See which teachers, classrooms, or sections overlap at the same time.</p>
+            </div>
+            <div class="flex items-center gap-3">
+                <button type="button" id="auto-fix-conflicts-btn" class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition">
+                    Auto-Fix Conflicts
+                </button>
+                <button type="button" id="close-conflict-panel" class="text-sm font-semibold text-gray-500 hover:text-gray-800 transition">Close</button>
+            </div>
+        </div>
+        <div id="conflict-summary" class="text-sm text-gray-500 mb-4"></div>
+        <div id="conflict-fix-result" class="hidden mb-4"></div>
+        <div id="conflict-list" class="space-y-3"></div>
+    </div>
+
+    <div class="glass-card p-6 rounded-2xl mt-6">
+        <h3 class="text-xl font-semibold text-gray-800 mb-4">System Analytics</h3>
+        <canvas id="performanceChart"></canvas>
+    </div>
+    {% endif %}
+
+</div>
+
+<script>
+    {% if session.get('role') == 'admin' %}
+    let chart;
+    let conflictData = [];
+
+    function renderConflictPanel(conflicts) {
+        const panel = document.getElementById('conflict-panel');
+        const summary = document.getElementById('conflict-summary');
+        const list = document.getElementById('conflict-list');
+        const resultBox = document.getElementById('conflict-fix-result');
+
+        if (!panel || !summary || !list || !resultBox) return;
+
+        panel.classList.remove('hidden');
+        list.innerHTML = '';
+        resultBox.classList.add('hidden');
+        resultBox.innerHTML = '';
+
+        if (!conflicts.length) {
+            summary.textContent = 'No timetable conflicts were found.';
+            list.innerHTML = '<div class="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">Everything looks clean right now.</div>';
+            return;
+        }
+
+        summary.textContent = `${conflicts.length} conflict groups found across teachers, classrooms, and sections.`;
+
+        conflicts.forEach(conflict => {
+            const card = document.createElement('div');
+            card.className = 'conflict-list-card rounded-xl p-4';
+
+            const entryLines = conflict.entries.map(entry =>
+                `<li class="text-sm text-gray-700">${entry.subject} | ${entry.section} | ${entry.teacher} | ${entry.classroom}</li>`
+            ).join('');
+
+            card.innerHTML = `
+                <div class="flex flex-wrap items-center gap-3 mb-2">
+                    <span class="conflict-badge ${conflict.type}">${conflict.type}</span>
+                    <span class="text-sm font-semibold text-gray-900">${conflict.entity}</span>
+                    <span class="text-sm text-gray-500">${conflict.day}, Period ${conflict.period}</span>
+                    <span class="text-sm text-red-600 font-semibold">${conflict.count} overlapping entries</span>
+                </div>
+                <ul class="space-y-1">${entryLines}</ul>
+            `;
+
+            list.appendChild(card);
+        });
+    }
+
+    function renderFixResult(result) {
+        const resultBox = document.getElementById('conflict-fix-result');
+        if (!resultBox) return;
+
+        const changes = (result.changes || []).map(change => `
+            <div class="conflict-change-card rounded-lg p-3 text-sm text-gray-700">
+                Entry #${change.entry_id}: ${change.from_day} P${change.from_period} -> ${change.to_day} P${change.to_period}
+            </div>
+        `).join('');
+
+        resultBox.className = 'mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4';
+        resultBox.innerHTML = `
+            <div class="text-sm font-semibold text-blue-800">Auto-fix completed</div>
+            <div class="text-sm text-blue-700 mt-1">
+                Moved ${result.moved} entries. Remaining conflicts: ${result.remaining_conflicts}. Unresolved entries: ${result.unresolved}.
+            </div>
+            ${changes ? `<div class="mt-3 space-y-2">${changes}</div>` : ''}
+        `;
+    }
+
+    async function loadConflictDetails(openPanel = false) {
+        try {
+            const res = await fetch('/analytics/conflict-details');
+            if (!res.ok) throw new Error('Failed to load conflict details');
+            const data = await res.json();
+            conflictData = data.conflicts || [];
+
+            if (openPanel) {
+                renderConflictPanel(conflictData);
+            }
+        } catch (err) {
+            console.error('Error loading conflicts:', err);
+            if (openPanel) {
+                renderConflictPanel([]);
+                document.getElementById('conflict-summary').textContent = 'Could not load conflict details right now.';
+            }
+        }
+    }
+
+    async function loadPerformance() {
+        try {
+            const res = await fetch('/analytics/system-performance');
+            const data = await res.json();
+
+            document.getElementById('total_classes').innerText = data.total_classes;
+            document.getElementById('total_teachers').innerText = data.total_teachers;
+            document.getElementById('total_classrooms').innerText = data.total_classrooms;
+            document.getElementById('avg_load').innerText = data.avg_teacher_load;
+            document.getElementById('response_time').innerText = `${data.response_time} sec`;
+            document.getElementById('conflicts').innerText = data.conflicts;
+
+            const chartData = [
+                data.total_classes,
+                data.total_teachers,
+                data.total_classrooms,
+                data.conflicts
+            ];
+
+            if (chart) {
+                chart.data.datasets[0].data = chartData;
+                chart.update();
+            } else {
+                const ctx = document.getElementById('performanceChart').getContext('2d');
+
+                chart = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: ['Classes', 'Teachers', 'Rooms', 'Conflicts'],
+                        datasets: [{
+                            label: 'System Metrics',
+                            data: chartData
+                        }]
+                    }
+                });
+            }
+
+        } catch (err) {
+            console.error("Error loading performance:", err);
+        }
+    }
+
+    loadPerformance();
+    loadConflictDetails();
+    setInterval(loadPerformance, 5000);
+    setInterval(loadConflictDetails, 15000);
+
+    const viewConflictsBtn = document.getElementById('view-conflicts-btn');
+    const closeConflictPanelBtn = document.getElementById('close-conflict-panel');
+    const autoFixConflictsBtn = document.getElementById('auto-fix-conflicts-btn');
+
+    if (viewConflictsBtn) {
+        viewConflictsBtn.addEventListener('click', async () => {
+            await loadConflictDetails(true);
+            document.getElementById('conflict-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+    }
+
+    if (closeConflictPanelBtn) {
+        closeConflictPanelBtn.addEventListener('click', () => {
+            document.getElementById('conflict-panel')?.classList.add('hidden');
+        });
+    }
+
+    if (autoFixConflictsBtn) {
+        autoFixConflictsBtn.addEventListener('click', async () => {
+            if (!confirm('This will move conflicting timetable entries into available slots automatically. Continue?')) return;
+
+            autoFixConflictsBtn.disabled = true;
+            autoFixConflictsBtn.textContent = 'Fixing...';
+
+            try {
+                const response = await fetch('/analytics/auto-fix-conflicts', { method: 'POST' });
+                const result = await response.json();
+
+                if (!response.ok || result.status !== 'success') {
+                    throw new Error(result.message || 'Failed to auto-fix conflicts');
+                }
+
+                await loadPerformance();
+                await loadConflictDetails(true);
+                renderFixResult(result);
+            } catch (error) {
+                alert(error.message || 'Failed to auto-fix conflicts');
+            } finally {
+                autoFixConflictsBtn.disabled = false;
+                autoFixConflictsBtn.textContent = 'Auto-Fix Conflicts';
+            }
+        });
+    }
+
+    const fakeDataBtn = document.getElementById('faker-dashboard-btn');
+    const resetBtn = document.getElementById('reset-dashboard-btn');
+    if (fakeDataBtn) {
+        fakeDataBtn.addEventListener('click', async () => {
+            if (!confirm('This will replace the current database with fresh sample data. Continue?')) return;
+
+            fakeDataBtn.disabled = true;
+            fakeDataBtn.textContent = 'Generating...';
+            const logPanel = document.getElementById('faker-log-panel');
+            const logOutput = document.getElementById('faker-log-output');
+            logPanel.classList.remove('hidden');
+            logOutput.innerHTML = '';
+
+            const appendLog = (message, isError = false) => {
+                const row = document.createElement('div');
+                row.className = isError ? 'text-red-300' : 'text-green-200';
+                row.textContent = message;
+                logOutput.appendChild(row);
+                logPanel.scrollTop = logPanel.scrollHeight;
+            };
+
+            try {
+                const response = await fetch('/generate-fake-data', { method: 'POST' });
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const events = buffer.split('\n\n');
+                    buffer = events.pop();
+
+                    for (const rawEvent of events) {
+                        const dataLine = rawEvent.split('\n').find(line => line.startsWith('data: '));
+                        if (!dataLine) continue;
+
+                        const payload = JSON.parse(dataLine.slice(6));
+                        if (payload.type === 'log') appendLog(payload.message);
+                        if (payload.type === 'error') throw new Error(payload.message || 'Failed to generate fake data');
+                        if (payload.type === 'done') {
+                            appendLog('Redirecting to login...');
+                            setTimeout(() => {
+                                window.location.href = payload.redirect || '/login';
+                            }, 900);
+                        }
+                    }
+                }
+            } catch (error) {
+                appendLog('Failed to generate fake data: ' + error.message, true);
+                fakeDataBtn.disabled = false;
+                fakeDataBtn.textContent = 'Generate Fake Data';
+            }
+        });
+    }
+
+    if (resetBtn) {
+        resetBtn.addEventListener('click', async () => {
+            if (!confirm('This will delete all data and return the app to setup mode. Continue?')) return;
+
+            resetBtn.disabled = true;
+            resetBtn.textContent = 'Resetting...';
+
+            try {
+                const response = await fetch('/reset', { method: 'POST' });
+                const result = await response.json();
+
+                if (!response.ok || result.status !== 'success') {
+                    throw new Error(result.message || 'Failed to reset system');
+                }
+
+                window.location.href = result.redirect || '/setup';
+            } catch (error) {
+                alert(error.message || 'Failed to reset system');
+                resetBtn.disabled = false;
+                resetBtn.textContent = 'Reset Everything';
+            }
+        });
+    }
+    {% endif %}
+</script>
+{% endblock %}

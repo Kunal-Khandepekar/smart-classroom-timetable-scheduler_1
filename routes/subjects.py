@@ -1,0 +1,205 @@
+from flask import Blueprint, jsonify, request, session, redirect, url_for, render_template, g, current_app
+from sqlalchemy import exc
+
+from extensions import db
+from models import SchoolGroup, Semester, Subject, Course, User, TimetableEntry, SecurityAuditLog
+from utils import log_activity, validate_json_request
+from security import login_required, role_required, get_client_ip
+
+subjects_bp = Blueprint('subjects', __name__, url_prefix='/subjects')
+
+
+@subjects_bp.route('/')
+@role_required('admin', 'student')
+def manage_subjects():
+    app_mode = getattr(g, 'app_mode', 'college')
+
+    if session.get('role') == 'student':
+        current_user = User.query.get(session['user_id'])
+        student = current_user.student if current_user else None
+        if not student:
+            return redirect(url_for('main.login'))
+
+        section = student.section
+        section_entries = TimetableEntry.query.options(
+            db.joinedload(TimetableEntry.subject),
+            db.joinedload(TimetableEntry.course)
+        ).filter_by(section_id=student.section_id).all() if section else []
+
+        subject_map = {}
+        if app_mode == 'school':
+            for entry in section_entries:
+                if entry.subject:
+                    subject_map[entry.subject.id] = {
+                        'name': entry.subject.name,
+                        'code': entry.subject.code,
+                        'meta': f"{entry.subject.weekly_hours or 0} hrs/week",
+                        'type': 'Core Subject'
+                    }
+
+            for elective in student.electives:
+                subject_map[elective.id] = {
+                    'name': elective.name,
+                    'code': elective.code,
+                    'meta': f"{elective.weekly_hours or 0} hrs/week",
+                    'type': 'Elective'
+                }
+        else:
+            department = section.department if section else None
+            if department:
+                for course in department.courses:
+                    subject_map[course.id] = {
+                        'name': course.name,
+                        'code': course.code,
+                        'meta': f"{course.credits or 0} credits",
+                        'type': (course.course_type or 'Course').title()
+                    }
+
+            for entry in section_entries:
+                if entry.course:
+                    subject_map[entry.course.id] = {
+                        'name': entry.course.name,
+                        'code': entry.course.code,
+                        'meta': f"{entry.course.credits or 0} credits",
+                        'type': (entry.course.course_type or 'Course').title()
+                    }
+
+        subjects = sorted(subject_map.values(), key=lambda item: (item['type'], item['name']))
+        return render_template('student_subjects.html', subjects=subjects, student=student)
+
+    return render_template('subjects.html')
+
+
+@subjects_bp.route('/api/parents/<mode>', methods=['GET'])
+@login_required
+def get_parent_data(mode):
+    parents = []
+    if mode == 'school':
+        groups = SchoolGroup.query.options(db.joinedload(SchoolGroup.streams)).all()
+        for group in groups:
+            parents.append({
+                "id": group.id,
+                "name": group.name,
+                "children": [{"id": s.id, "name": s.name} for s in group.streams]
+            })
+    elif mode == 'college':
+        semesters = Semester.query.options(db.joinedload(Semester.departments)).all()
+        for sem in semesters:
+            parents.append({
+                "id": sem.id,
+                "name": sem.name,
+                "children": [{"id": d.id, "name": d.name} for d in sem.departments]
+            })
+    return jsonify({"parents": parents})
+
+
+@subjects_bp.route('/api/<mode>', methods=['GET'])
+@login_required
+def get_subjects_data(mode):
+    parent_id = request.args.get('parent_id', type=int)
+    if not parent_id:
+        return jsonify({"items": []})
+
+    response = {"items": []}
+    if mode == 'school':
+        subjects = Subject.query.filter_by(stream_id=parent_id).all()
+        response['items'] = [
+            {"id": s.id, "name": s.name, "code": s.code, "weekly_hours": s.weekly_hours, "is_elective": s.is_elective, "stream_id": s.stream_id}
+            for s in subjects
+        ]
+    elif mode == 'college':
+        courses = Course.query.filter_by(department_id=parent_id).all()
+        response['items'] = [
+            {"id": c.id, "name": c.name, "code": c.code, "credits": c.credits, "course_type": c.course_type, "department_id": c.department_id}
+            for c in courses
+        ]
+    return jsonify(response)
+
+
+@subjects_bp.route('/api/<mode>', methods=['POST'])
+@subjects_bp.route('/api/<mode>/<int:item_id>', methods=['PUT', 'DELETE'])
+@role_required('admin')
+def handle_subjects(mode, item_id=None):
+    actor = User.query.get(session['user_id'])
+
+    if request.method in ['POST', 'PUT']:
+        data, error_response, status_code = validate_json_request()
+        if error_response:
+            return error_response, status_code
+    else:
+        data = None
+
+    try:
+        if request.method == 'POST':
+            code = (data.get('code') or '').strip()
+            name = (data.get('name') or '').strip()
+            if not code or not name:
+                return jsonify({"message": "Name and Code are required fields."}), 400
+
+            if mode == 'school':
+                if Subject.query.filter_by(code=code).first():
+                    return jsonify({"message": f"Subject code '{code}' already exists."}), 409
+                new_item = Subject(
+                    name=name, code=code,
+                    weekly_hours=data['weekly_hours'],
+                    is_elective=data.get('is_elective', False),
+                    stream_id=data['stream_id']
+                )
+                db.session.add(new_item)
+            else:
+                if Course.query.filter_by(code=code).first():
+                    return jsonify({"message": f"Course code '{code}' already exists."}), 409
+                new_item = Course(
+                    name=name, code=code,
+                    credits=data['credits'],
+                    course_type=data['course_type'],
+                    department_id=data['department_id']
+                )
+                db.session.add(new_item)
+
+            log_activity('info', f"{'Subject' if mode == 'school' else 'Course'} '{name}' created.")
+            SecurityAuditLog.log_event('SUBJECT_CREATED', f"Created {mode} item '{name}' ({code})", actor, get_client_ip())
+            message = f"{'Subject' if mode == 'school' else 'Course'} created successfully!"
+
+        else:
+            item = Subject.query.get_or_404(item_id) if mode == 'school' else Course.query.get_or_404(item_id)
+
+            if request.method == 'PUT':
+                new_code = (data.get('code') or '').strip()
+                if not new_code:
+                    return jsonify({"message": "Code is a required field."}), 400
+                if item.code != new_code:
+                    if (mode == 'school' and Subject.query.filter_by(code=new_code).first()) or \
+                       (mode == 'college' and Course.query.filter_by(code=new_code).first()):
+                        return jsonify({"message": f"{'Subject' if mode == 'school' else 'Course'} code '{new_code}' already exists."}), 409
+
+                item.name = (data.get('name') or item.name).strip()
+                item.code = new_code
+                if mode == 'school':
+                    item.weekly_hours = data['weekly_hours']
+                    item.is_elective = data.get('is_elective', False)
+                else:
+                    item.credits = data['credits']
+                    item.course_type = data['course_type']
+
+                log_activity('info', f"{'Subject' if mode == 'school' else 'Course'} '{item.name}' updated.")
+                SecurityAuditLog.log_event('SUBJECT_UPDATED', f"Updated {mode} item '{item.name}' ({new_code})", actor, get_client_ip())
+                message = f"{'Subject' if mode == 'school' else 'Course'} updated successfully!"
+
+            elif request.method == 'DELETE':
+                item_name = item.name
+                db.session.delete(item)
+                log_activity('warning', f"{'Subject' if mode == 'school' else 'Course'} '{item_name}' deleted.")
+                SecurityAuditLog.log_event('SUBJECT_DELETED', f"Deleted {mode} item '{item_name}'", actor, get_client_ip(), 'WARNING')
+                message = f"{'Subject' if mode == 'school' else 'Course'} deleted successfully!"
+
+        db.session.commit()
+        return jsonify({"message": message})
+
+    except exc.IntegrityError:
+        db.session.rollback()
+        return jsonify({"message": "Database integrity error. Check for duplicate codes or invalid IDs."}), 400
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"Subjects route error: {e}")
+        return jsonify({"message": "An unexpected server error occurred."}), 500

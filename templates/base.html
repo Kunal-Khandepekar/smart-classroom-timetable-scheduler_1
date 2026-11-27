@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{% block title %}Dashboard{% endblock %} - {{ institute_name }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #EDE8F5;
+            color: #111827;
+        }
+
+        /* ===== SIDEBAR PREMIUM ===== */
+        .glass-sidebar {
+            background: linear-gradient(180deg, #3D52A0, #2c3b73);
+            border-right: 1px solid #2f3e7a;
+            box-shadow: 4px 0 20px rgba(0, 0, 0, 0.08);
+        }
+
+        .sidebar-brand {
+            border-bottom: 1px solid rgba(255, 255, 255, 0.65) !important;
+        }
+
+        /* LOGO */
+        .glass-sidebar h1 {
+            color: #ffffff;
+            letter-spacing: 1px;
+        }
+
+        /* NAV LINKS */
+        .glass-sidebar a {
+            color: #dbeafe !important;
+            border-radius: 10px;
+            padding: 10px 12px;
+            transition: all 0.25s ease;
+        }
+
+        /* ICON */
+        .glass-sidebar a svg {
+            color: #c7d2fe;
+            transition: all 0.25s ease;
+        }
+
+        /* HOVER */
+        .glass-sidebar a:hover {
+            background: rgba(255, 255, 255, 0.12);
+            color: #ffffff !important;
+            transform: translateX(4px);
+        }
+
+        .glass-sidebar a:hover svg {
+            color: #ffffff;
+        }
+
+        /* ACTIVE LINK */
+        .active-nav-link {
+            background: linear-gradient(135deg, #7091E6, #3D52A0) !important;
+            color: #ffffff !important;
+            font-weight: 600;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+        }
+
+        .active-nav-link svg {
+            color: #ffffff !important;
+        }
+
+        /* SIDEBAR SCROLL */
+        .glass-sidebar::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .glass-sidebar::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 4px;
+        }
+
+        /* ===== CARDS ===== */
+        .glass-card {
+            background: #ffffff;
+            border: 1px solid #ADBBDA;
+            border-radius: 12px;
+        }
+
+        .glass-card:hover {
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+        }
+
+        /* ===== HEADER ===== */
+        header {
+            background: #ffffff !important;
+            border-bottom: 1px solid #ADBBDA;
+        }
+
+        header .text-white {
+            color: #111827 !important;
+        }
+
+        header .text-gray-300,
+        header .text-gray-400 {
+            color: #6b7280 !important;
+        }
+
+        header #user-menu-button {
+            background: transparent !important;
+            color: #111827 !important;
+        }
+
+        header #user-menu-button:hover {
+            background: #eef3ff !important;
+        }
+
+        header #user-menu-button span {
+            color: #111827 !important;
+        }
+
+        header #user-menu-button svg {
+            color: #6b7280 !important;
+        }
+
+        /* ===== INPUT ===== */
+        .input-base {
+            background: #ffffff;
+            border: 1px solid #ADBBDA;
+            color: #111827;
+        }
+
+        /* ===== BUTTON ===== */
+        .btn-primary {
+            background: #7091E6;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #3D52A0;
+        }
+
+        /* ===== TABLE ===== */
+        thead {
+            background: #EDE8F5;
+            color: #3D52A0;
+        }
+
+        tbody tr:hover {
+            background: #f5f7ff;
+        }
+
+        /* ===== ACCESSIBILITY PANEL FIX ===== */
+        #accessibility-panel .glass-card {
+            background: #ffffff !important;
+            color: #111827 !important;
+        }
+
+        #accessibility-panel h3 {
+            color: #111827 !important;
+        }
+
+        #accessibility-panel button {
+            color: #374151 !important;
+        }
+
+        #accessibility-panel button:hover {
+            background: #EDE8F5 !important;
+        }
+
+        /* ===== SMOOTH ===== */
+        * {
+            transition: all 0.2s ease;
+        }
+
+        #user-menu {
+            animation: dropdownFade 0.2s ease;
+        }
+
+        /* ===== DYSLEXIA FRIENDLY MODE ===== */
+        body.dyslexia-friendly {
+            font-family: 'Comic Sans MS', Arial, sans-serif !important;
+            letter-spacing: 0.08em;
+            line-height: 1.9;
+        }
+
+        body.dyslexia-friendly p,
+        body.dyslexia-friendly span,
+        body.dyslexia-friendly div {
+            font-size: 1.05rem;
+        }
+
+        /* ===================================================== */
+        /* DARK MODE */
+        /* ===================================================== */
+        .dark body {
+            background: #0f172a !important;
+            color: #e5e7eb !important;
+        }
+
+        .dark {
+            color: #e5e7eb !important;
+        }
+
+        .dark h1,
+        .dark h2,
+        .dark h3,
+        .dark h4,
+        .dark h5,
+        .dark h6 {
+            color: #f1f5f9 !important;
+        }
+
+        .dark p {
+            color: #cbd5f5 !important;
+        }
+
+        .dark .text-black {
+            color: #e5e7eb !important;
+        }
+
+        .dark .text-gray-800 {
+            color: #f1f5f9 !important;
+        }
+
+        .dark .text-gray-500 {
+            color: #94a3b8 !important;
+        }
+
+        .dark .glass-card {
+            background: #1e293b !important;
+            border: 1px solid #334155 !important;
+        }
+
+        .dark header {
+            background: #1e293b !important;
+            border-bottom: 1px solid #334155 !important;
+        }
+
+        .dark header .text-white {
+            color: #f1f5f9 !important;
+        }
+
+        .dark header .text-gray-300,
+        .dark header .text-gray-400 {
+            color: #cbd5f5 !important;
+        }
+
+        .dark header #user-menu-button {
+            background: transparent !important;
+            color: #f1f5f9 !important;
+        }
+
+        .dark header #user-menu-button:hover {
+            background: rgba(255, 255, 255, 0.08) !important;
+        }
+
+        .dark header #user-menu-button span {
+            color: #f1f5f9 !important;
+        }
+
+        .dark header #user-menu-button svg {
+            color: #cbd5f5 !important;
+        }
+
+        .dark .glass-sidebar {
+            background: linear-gradient(180deg, #1e293b, #0f172a) !important;
+        }
+
+        .dark .glass-sidebar a {
+            color: #cbd5f5 !important;
+        }
+
+        .dark .glass-sidebar a:hover {
+            background: rgba(255, 255, 255, 0.08);
+            color: #ffffff !important;
+        }
+
+        .dark .active-nav-link {
+            background: linear-gradient(135deg, #3b82f6, #1e40af) !important;
+            color: #ffffff !important;
+        }
+
+        .dark .btn-primary {
+            background: #3b82f6 !important;
+            color: white !important;
+        }
+
+        .dark .btn-secondary {
+            background: #1e293b !important;
+            color: #e5e7eb !important;
+            border: 1px solid #334155;
+        }
+
+        .dark .btn-secondary:hover {
+            background: #334155 !important;
+        }
+
+        .dark button *,
+        .dark .glass-card a * {
+            color: #f1f5f9 !important;
+        }
+
+        .dark button:hover,
+        .dark .glass-card a:hover,
+        .dark a[class*="bg-white"]:hover {
+            background: #334155 !important;
+            color: #ffffff !important;
+            transform: translateY(-1px);
+            transition: all 0.2s ease;
+        }
+
+        .dark button:active,
+        .dark .glass-card a:active {
+            transform: scale(0.98);
+        }
+
+        .dark #accessibility-panel .glass-card {
+            background: #1e293b !important;
+            color: #e5e7eb !important;
+        }
+
+        .dark #accessibility-panel button {
+            color: #cbd5f5 !important;
+        }
+
+        .dark #accessibility-panel button:hover {
+            background: rgba(255, 255, 255, 0.08) !important;
+        }
+
+        .dark #user-menu {
+            background: #1e293b !important;
+            color: #e5e7eb !important;
+            border: 1px solid #334155;
+        }
+
+        .dark #user-menu a:hover {
+            background: rgba(255, 255, 255, 0.08);
+        }
+
+        /* ===================================================== */
+        /* TABLE GLOBAL FIX */
+        /* ===================================================== */
+        table {
+            background: transparent;
+        }
+
+        thead {
+            background: #EDE8F5;
+            color: #3D52A0;
+        }
+
+        tbody tr {
+            border-bottom: 1px solid #e5e7eb;
+        }
+
+        tbody tr:hover {
+            background: #f5f7ff;
+        }
+
+        .dark thead {
+            background: #1e293b !important;
+        }
+
+        .dark thead th {
+            color: #94a3b8 !important;
+        }
+
+        .dark tbody tr {
+            border-bottom: 1px solid #334155;
+        }
+
+        .dark tbody tr:hover {
+            background: #1e293b;
+        }
+
+        .dark td {
+            color: #e5e7eb !important;
+        }
+
+        .dark td span {
+            color: #94a3b8 !important;
+        }
+
+        .dark .edit-btn {
+            color: #60a5fa !important;
+        }
+
+        .dark .delete-btn {
+            color: #f87171 !important;
+        }
+
+        @keyframes dropdownFade {
+            from {
+                opacity: 0;
+                transform: translateY(-6px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    </style>
+</head>
+
+<body class="bg-gradient-body">
+    <!-- Accessibility Skip Link -->
+    <a href="#main-content"
+        class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 bg-blue-600 text-white px-4 py-2 rounded-md z-50">
+        Skip to main content
+    </a>
+
+    {% set is_student_user = session.get('role') == 'student' %}
+
+    <!-- Voice Command Indicator -->
+    {% if not is_student_user %}
+    <div id="voice-indicator" class="fixed bottom-6 right-6 z-50 hidden">
+        <div class="bg-green-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
+            <div class="w-3 h-3 bg-white rounded-full animate-pulse"></div>
+            <span class="text-sm font-medium">Listening...</span>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Accessibility Controls - Enhanced -->
+    <div id="accessibility-panel" class="fixed top-20 right-4 z-50 hidden">
+        <div class="glass-card p-6 rounded-2xl shadow-2xl border border-purple-500/20 min-w-64">
+            <div class="flex items-center gap-3 mb-4">
+                <div
+                    class="w-8 h-8 rounded-full bg-gradient-to-r from-purple-500 to-blue-500 flex items-center justify-center">
+                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 100 4m0-4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 100 4m0-4v2m0-6V4">
+                        </path>
+                    </svg>
+                </div>
+                <h3 class="text-lg font-bold text-white">Accessibility Center</h3>
+            </div>
+            <div class="space-y-3">
+                <button id="high-contrast-toggle"
+                    class="w-full text-left text-sm px-4 py-3 rounded-lg hover:bg-purple-500/20 text-gray-300 hover:text-white transition-all duration-200 flex items-center gap-3 group">
+                    <div class="w-5 h-5 rounded border-2 border-gray-400 group-hover:border-purple-400 transition-colors"
+                        id="high-contrast-indicator"></div>
+                    <div>
+                        <div class="font-medium">Dark Mode</div>
+                        <div class="text-xs text-gray-500">Enhanced visibility</div>
+                    </div>
+                </button>
+                <button id="dyslexia-toggle"
+                    class="w-full text-left text-sm px-4 py-3 rounded-lg hover:bg-purple-500/20 text-gray-300 hover:text-white transition-all duration-200 flex items-center gap-3 group">
+                    <div class="w-5 h-5 rounded border-2 border-gray-400 group-hover:border-purple-400 transition-colors"
+                        id="dyslexia-indicator"></div>
+                    <div>
+                        <div class="font-medium">Dyslexia Friendly</div>
+                        <div class="text-xs text-gray-500">Easy reading fonts</div>
+                    </div>
+                </button>
+                {% if not is_student_user %}
+                <button id="voice-commands-toggle"
+                    class="w-full text-left text-sm px-4 py-3 rounded-lg hover:bg-purple-500/20 text-gray-300 hover:text-white transition-all duration-200 flex items-center gap-3 group">
+                    <div class="w-5 h-5 rounded border-2 border-gray-400 group-hover:border-purple-400 transition-colors"
+                        id="voice-commands-indicator"></div>
+                    <div>
+                        <div class="font-medium">Voice Commands</div>
+                        <div class="text-xs text-gray-500">Hands-free navigation</div>
+                    </div>
+                </button>
+                <button id="voice-help-toggle"
+                    class="w-full text-left text-sm px-4 py-3 rounded-lg hover:bg-purple-500/20 text-gray-300 hover:text-white transition-all duration-200 flex items-center gap-3 group">
+                    <div class="w-5 h-5 rounded-full border-2 border-gray-400 group-hover:border-purple-400 transition-colors flex items-center justify-center text-xs font-bold">
+                        ?
+                    </div>
+                    <div>
+                        <div class="font-medium">Voice Help</div>
+                        <div class="text-xs text-gray-500">Supported commands</div>
+                    </div>
+                </button>
+                {% endif %}
+            </div>
+            <div class="mt-4 pt-3 border-t border-gray-700">
+                <div class="text-xs text-gray-500 text-center">
+                    Settings are saved automatically
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% if not is_student_user %}
+    <!-- Voice Command Help Popup -->
+    <div id="voice-help-modal" class="fixed inset-0 z-[9998] hidden bg-black/50 p-4">
+        <div class="min-h-full flex items-center justify-center">
+            <div class="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] overflow-hidden">
+                <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-slate-700">
+                    <div>
+                        <h3 class="text-lg font-bold text-gray-900 dark:text-white">Voice Command Help</h3>
+                        <p class="text-sm text-gray-500 dark:text-slate-400">Say one of these commands while Voice Commands is listening.</p>
+                    </div>
+                    <button id="voice-help-close" class="p-2 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-700" aria-label="Close voice command help">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
+                </div>
+                <div class="p-6 overflow-y-auto max-h-[70vh]">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 text-sm">
+                        <section>
+                            <h4 class="font-semibold text-gray-900 dark:text-white mb-2">Navigation</h4>
+                            <ul class="space-y-1 text-gray-600 dark:text-slate-300">
+                                <li><code>open dashboard</code></li>
+                                <li><code>open timetable</code></li>
+                                <li><code>open attendance</code></li>
+                                <li><code>open subjects</code> or <code>open courses</code></li>
+                                <li><code>open structure</code>, <code>open semesters</code>, or <code>open grades</code></li>
+                                <li><code>open classrooms</code></li>
+                                <li><code>open teachers</code> or <code>open staff</code></li>
+                                <li><code>open students</code> or <code>open sections</code></li>
+                                <li><code>open exams</code></li>
+                                <li><code>open security</code> or <code>open analytics</code></li>
+                            </ul>
+                        </section>
+                        <section>
+                            <h4 class="font-semibold text-gray-900 dark:text-white mb-2">Timetable & Exams</h4>
+                            <ul class="space-y-1 text-gray-600 dark:text-slate-300">
+                                <li><code>generate timetable</code></li>
+                                <li><code>export timetable</code> or <code>download timetable</code></li>
+                                <li><code>clear timetable</code></li>
+                                <li><code>generate exam schedule</code></li>
+                                <li><code>export exam schedule</code> or <code>download exams</code></li>
+                                <li><code>add exam</code></li>
+                            </ul>
+                        </section>
+                        <section>
+                            <h4 class="font-semibold text-gray-900 dark:text-white mb-2">Add Records</h4>
+                            <ul class="space-y-1 text-gray-600 dark:text-slate-300">
+                                <li><code>add teacher</code></li>
+                                <li><code>add subject</code> or <code>add course</code></li>
+                                <li><code>add classroom</code></li>
+                                <li><code>add section</code> or <code>add batch</code></li>
+                                <li><code>add student</code></li>
+                            </ul>
+                        </section>
+                        <section>
+                            <h4 class="font-semibold text-gray-900 dark:text-white mb-2">Utility</h4>
+                            <ul class="space-y-1 text-gray-600 dark:text-slate-300">
+                                <li><code>search physics</code> or <code>search room 101</code></li>
+                                <li><code>dark mode</code> or <code>high contrast</code></li>
+                                <li><code>dyslexia mode</code> or <code>easy reading</code></li>
+                                <li><code>voice help</code> or <code>command help</code></li>
+                                <li><code>stop listening</code></li>
+                                <li><code>logout</code> or <code>sign out</code></li>
+                            </ul>
+                        </section>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Accessibility Toggle Button - Rightmost Corner -->
+    <button id="accessibility-toggle"
+        class="fixed top-4 right-4 z-50 p-4 rounded-full bg-gradient-to-r from-purple-600 to-blue-600 shadow-2xl hover:shadow-purple-500/25 transition-all duration-300 focus-visible ring-4 ring-purple-500/30 group"
+        aria-label="Accessibility options">
+        <div class="relative">
+            <svg class="w-6 h-6 text-white group-hover:scale-110 transition-transform duration-200" fill="none"
+                stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 100 4m0-4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 100 4m0-4v2m0-6V4">
+                </path>
+            </svg>
+            <div class="absolute -top-1 -right-1 w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
+        </div>
+    </button>
+
+    <div class="flex h-screen overflow-hidden">
+        <!-- Sidebar -->
+        <aside id="sidebar"
+            class="w-64 flex-shrink-0 glass-sidebar fixed inset-y-0 left-0 z-30 transform -translate-x-full md:translate-x-0 transition-transform duration-300 ease-in-out">
+            <!-- Logo -->
+            <div class="sidebar-brand flex items-center justify-center h-20 border-b border-gray-800">
+                <h1 class="text-2xl font-bold text-purple-400 px-4 text-center">{{ institute_name }}</h1>
+            </div>
+
+            <!-- Navigation -->
+            <nav class="mt-4 px-4 space-y-2" role="navigation" aria-label="Main navigation">
+                {% if g.app_mode %}
+                {% set level_name = 'Structure' if g.app_mode == 'school' else 'Semesters' %}
+                {% set section_name = 'Sections' if g.app_mode == 'school' else 'Batches & Student' %}
+                {% set role = session.get('role') %}
+
+                {% if role == 'student' %}
+                {% set nav_items = [
+                ('main.dashboard', 'Dashboard', 'M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0
+                01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25
+                2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25
+                2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0
+                012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z'),
+                ('subjects.manage_subjects', 'Subjects', 'M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3
+                .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0
+                2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25'),
+                ('timetable.view_timetable', 'Timetable', 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0
+                012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0121 18.75m-18
+                0h18M12 12.75h.008v.008H12v-.008z'),
+                ('exams.manage_exams', 'Exams', 'M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0
+                002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801
+                0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2 2 0 00-.1-.664m-5.8 0A2.251 2.251
+                0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973
+                8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0
+                1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0
+                3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z'),
+                ('attendance.attendance_page', 'Attendance', 'M15 10.5a3 3 0 11-6 0 3 3 0 016 0z M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z')
+                ] %}
+                {% elif role == 'teacher' %}
+                {% set nav_items = [
+                ('attendance.attendance_page', 'Attendance', 'M15 10.5a3 3 0 11-6 0 3 3 0 016 0z M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z'),
+                ('timetable.view_timetable', 'Timetable', 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0
+                012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0121 18.75m-18
+                0h18M12 12.75h.008v.008H12v-.008z')
+                ] %}
+                {% else %}
+                {% set nav_items = [
+                ('main.dashboard', 'Dashboard', 'M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0
+                01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25
+                2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25
+                2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0
+                012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z'),
+                ('structure.manage_structure', level_name, 'M12 12.75c1.148 0 2.278.08 3.383.237 1.037.148 1.875 1.05
+                1.875 2.108V18.75c0 1.104-.896 2-2 2H8.742c-1.104 0-2-.896-2-2v-3.655c0-1.058.838-1.96 1.875-2.108C9.722
+                12.83 10.852 12.75 12 12.75z M12 12.75c-1.72 0-3.303-.42-4.646-1.172C6.23 11.02 6 10.373 6
+                9.75V6.75c0-.985.656-1.855 1.591-2.122C8.58 4.37 10.21 4.125 12 4.125c1.79 0 3.42.245 4.409.503C17.344
+                4.895 18 5.765 18 6.75v3c0 .623-.23 1.27-.654 1.828C16.003 12.33 14.42 12.75 12 12.75z'),
+                ('subjects.manage_subjects', 'Subjects', 'M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3
+                .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0
+                2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25'),
+                ('staff.manage_staff', 'Teachers', 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125
+                4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0
+                018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-4.663M12 12A3.75 3.75 0
+                1012 4.5a3.75 3.75 0 000 7.5z'),
+                ('classrooms.manage_classrooms', 'Classrooms', 'M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9
+                6.75h6.75M9 11.25h6.75M9 15.75h6.75M9 20.25h6.75'),
+                ('sections.manage_sections', section_name, 'M18 18.72a9.094 9.094 0 003.741-.479 3 3 0
+                00-4.682-2.72m-7.5-2.928A3 3 0 017.5 12.5m3 14.25v-2.545m0 0a3 3 0 01-3-3m3 3a3 3 0 00-3-3m-3.75
+                6.118a2.986 2.986 0 01-3.75 0M8.25 9.75A3.75 3.75 0 0112 6m3.75 3.75a3.75 3.75 0 01-7.5 0'),
+                ('timetable.view_timetable', 'Timetable', 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0
+                012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0121 18.75m-18
+                0h18M12 12.75h.008v.008H12v-.008z'),
+                ('exams.manage_exams', 'Exams', 'M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0
+                002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801
+                0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2 2 0 00-.1-.664m-5.8 0A2.251 2.251
+                0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973
+                8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0
+                1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0
+                3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z'),
+                ('attendance.attendance_page', 'Attendance', 'M15 10.5a3 3 0 11-6 0 3 3 0 016 0z M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z'),
+                ('analytics.analytics_page', 'Security & Analytics', 'M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959
+                0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z')
+                ] %}
+                {% endif %}
+
+                {% for route, name, svg_path in nav_items %}
+                <a href="{{ url_for(route) }}"
+                    class="nav-link flex items-center px-4 py-3 text-gray-400 rounded-lg hover:bg-purple-500/20 hover:text-gray-200 transition-colors duration-200 focus-visible"
+                    aria-label="{{ name }}">
+                    <svg class="w-6 h-6 text-gray-500" fill="none" stroke="currentColor" stroke-width="1.5"
+                        viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="{{ svg_path }}"></path>
+                    </svg>
+                    <span class="mx-3 font-medium">{{ name }}</span>
+                </a>
+                {% endfor %}
+                {% endif %}
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <div class="flex-1 flex flex-col overflow-hidden md:ml-64">
+            <!-- Header -->
+            <header class="flex items-center justify-between p-4 h-20 bg-gray-900/50 flex-shrink-0">
+                <!-- Mobile Menu Button -->
+                <button id="sidebar-toggle"
+                    class="md:hidden p-2 rounded-md text-gray-400 hover:bg-gray-700 focus-visible"
+                    aria-label="Toggle sidebar">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M4 6h16M4 12h16M4 18h16"></path>
+                    </svg>
+                </button>
+
+                <!-- Header Content -->
+                <div class="hidden sm:block flex-1">
+                    {% block header %}{% endblock %}
+                </div>
+
+                <!-- User Menu -->
+                {% if session.username %}
+                <div class="relative mr-20">
+                    <button id="user-menu-button"
+                        class="flex items-center space-x-2 p-2 rounded-lg hover:bg-gray-200 focus-visible"
+                        aria-label="User menu">
+                        <span class="text-gray-800 hidden sm:block font-semibold tracking-wide">{{
+                            session.username.capitalize() }}</span>
+                        <svg class="w-5 h-5 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
+                            <path fill-rule="evenodd"
+                                d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+                                clip-rule="evenodd"></path>
+                        </svg>
+                    </button>
+                    <div id="user-menu"
+                        class="hidden absolute right-0 top-full mt-3 w-56 bg-white rounded-xl shadow-xl border border-gray-200 py-2 z-[9999]">
+
+                        <!-- USER ROLE -->
+                        <div class="px-4 py-2 text-xs text-gray-500 border-b border-gray-200">
+                            {{ session.role|capitalize }}
+                        </div>
+
+                        <!-- LOGOUT -->
+                        <a href="{{ url_for('main.logout') }}"
+                            class="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition">
+
+                            <!-- ICON -->
+                            <svg class="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1m0-10V7"></path>
+                            </svg>
+
+                            Logout
+                        </a>
+                    </div>
+                </div>
+                {% endif %}
+            </header>
+
+            <!-- Main Content Area -->
+            <main id="main-content" class="flex-1 overflow-y-auto p-6" role="main">
+                <!-- Flash Messages -->
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                {% for category, message in messages %}
+                <div class="p-4 mb-4 text-sm rounded-lg {{ 'bg-green-800 text-green-200' if category == 'success' else 'bg-red-800 text-red-200' }}"
+                    role="alert" aria-live="polite">
+                    {{ message }}
+                </div>
+                {% endfor %}
+                {% endif %}
+                {% endwith %}
+
+                <!-- Page Content -->
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+
+        <!-- Mobile Sidebar Overlay -->
+        <div id="sidebar-overlay" class="hidden md:hidden fixed inset-0 bg-black/50 z-20"></div>
+    </div>
+
+    <!-- JavaScript -->
+    <script>
+        // --- Global CSRF Protection for all fetch() POST/PUT/PATCH/DELETE calls ---
+        (function () {
+            const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+            if (!csrfMeta) return;
+            const csrfToken = csrfMeta.getAttribute('content');
+            const originalFetch = window.fetch;
+
+            window.fetch = function (resource, init = {}) {
+                const method = (init.method || (resource instanceof Request ? resource.method : 'GET')).toUpperCase();
+                if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+                    const headers = new Headers(init.headers || (resource instanceof Request ? resource.headers : {}));
+                    if (!headers.has('X-CSRFToken')) {
+                        headers.set('X-CSRFToken', csrfToken);
+                    }
+                    init = Object.assign({}, init, { headers });
+                }
+                return originalFetch.call(this, resource, init);
+            };
+        })();
+
+        document.addEventListener('DOMContentLoaded', function () {
+            // Sidebar Management
+            const sidebar = document.getElementById('sidebar');
+            const sidebarToggle = document.getElementById('sidebar-toggle');
+            const sidebarOverlay = document.getElementById('sidebar-overlay');
+
+            const toggleSidebar = () => {
+                sidebar.classList.toggle('-translate-x-full');
+                sidebarOverlay.classList.toggle('hidden');
+            };
+
+            sidebarToggle.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleSidebar();
+            });
+
+            sidebarOverlay.addEventListener('click', toggleSidebar);
+
+            // User Menu Management
+            const userMenuButton = document.getElementById('user-menu-button');
+            const userMenu = document.getElementById('user-menu');
+
+            if (userMenuButton && userMenu) {
+                userMenuButton.addEventListener('click', () => {
+                    userMenu.classList.toggle('hidden');
+                });
+
+                document.addEventListener('click', (event) => {
+                    if (!userMenuButton.contains(event.target) && !userMenu.contains(event.target)) {
+                        userMenu.classList.add('hidden');
+                    }
+                });
+            }
+
+            // Active Navigation Highlighting (normalized for trailing slashes)
+            const normalizePath = (p) => (p || '').replace(/\/+$/, '') || '/';
+            const currentPath = normalizePath(window.location.pathname);
+            const navLinks = document.querySelectorAll('.nav-link');
+            navLinks.forEach(link => {
+                if (normalizePath(link.getAttribute('href')) === currentPath) {
+                    link.classList.add('active-nav-link');
+                }
+            });
+
+            // Accessibility Features
+            const accessibilityToggle = document.getElementById('accessibility-toggle');
+            const accessibilityPanel = document.getElementById('accessibility-panel');
+            const highContrastToggle = document.getElementById('high-contrast-toggle');
+            const dyslexiaToggle = document.getElementById('dyslexia-toggle');
+            const voiceCommandsToggle = document.getElementById('voice-commands-toggle');
+            const voiceIndicator = document.getElementById('voice-indicator');
+            const voiceHelpToggle = document.getElementById('voice-help-toggle');
+            const voiceHelpModal = document.getElementById('voice-help-modal');
+            const voiceHelpClose = document.getElementById('voice-help-close');
+
+            accessibilityToggle.addEventListener('click', () => {
+                accessibilityPanel.classList.toggle('hidden');
+            });
+
+            function openVoiceHelp() {
+                if (!voiceHelpModal) return;
+                voiceHelpModal.classList.remove('hidden');
+                accessibilityPanel.classList.add('hidden');
+            }
+
+            function closeVoiceHelp() {
+                if (!voiceHelpModal) return;
+                voiceHelpModal.classList.add('hidden');
+            }
+
+            if (voiceHelpToggle) voiceHelpToggle.addEventListener('click', openVoiceHelp);
+            if (voiceHelpClose) voiceHelpClose.addEventListener('click', closeVoiceHelp);
+            if (voiceHelpModal) {
+                voiceHelpModal.addEventListener('click', (event) => {
+                    if (event.target === voiceHelpModal) closeVoiceHelp();
+                });
+            }
+
+            highContrastToggle.addEventListener('click', () => {
+                document.documentElement.classList.toggle('dark');
+                const isDark = document.documentElement.classList.contains('dark');
+                localStorage.setItem('dark-mode', isDark);
+                updateAccessibilityIndicator('high-contrast-indicator', isDark);
+            });
+
+            dyslexiaToggle.addEventListener('click', () => {
+                document.body.classList.toggle('dyslexia-friendly');
+                const isEnabled = document.body.classList.contains('dyslexia-friendly');
+                localStorage.setItem('dyslexia-friendly', isEnabled);
+                updateAccessibilityIndicator('dyslexia-indicator', isEnabled);
+            });
+
+            function notify(message, type = 'info') {
+                if (typeof window.showToast === 'function') {
+                    window.showToast(message, type);
+                    return;
+                }
+
+                const existingToast = document.getElementById('voice-toast');
+                if (existingToast) existingToast.remove();
+
+                const toast = document.createElement('div');
+                toast.id = 'voice-toast';
+                toast.className = `fixed bottom-24 right-6 z-[9999] px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white ${type === 'error' ? 'bg-red-600' : type === 'success' ? 'bg-green-600' : 'bg-blue-600'}`;
+                toast.textContent = message;
+                document.body.appendChild(toast);
+
+                setTimeout(() => toast.remove(), 3500);
+            }
+
+            let recognition = null;
+            let isListening = false;
+            if (voiceCommandsToggle) {
+                voiceCommandsToggle.addEventListener('click', () => {
+                    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+                        if (!recognition) {
+                            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                            recognition = new SpeechRecognition();
+                            recognition.continuous = true;
+                            recognition.interimResults = false;
+                            recognition.lang = 'en-US';
+
+                            recognition.onstart = () => {
+                                isListening = true;
+                                if (voiceIndicator) voiceIndicator.classList.remove('hidden');
+                                updateAccessibilityIndicator('voice-commands-indicator', true);
+                            };
+
+                            recognition.onend = () => {
+                                isListening = false;
+                                if (voiceIndicator) voiceIndicator.classList.add('hidden');
+                                updateAccessibilityIndicator('voice-commands-indicator', false);
+                            };
+
+                            recognition.onresult = (event) => {
+                                const command = event.results[event.results.length - 1][0].transcript.toLowerCase();
+                                handleVoiceCommand(command);
+                            };
+                        }
+
+                        if (isListening) {
+                            recognition.stop();
+                            if (voiceIndicator) voiceIndicator.classList.add('hidden');
+                        } else {
+                            recognition.start();
+                        }
+                    } else {
+                        alert('Voice recognition not supported in this browser');
+                    }
+                });
+            }
+
+            function hasAny(command, words) {
+                return words.some(word => command.includes(word));
+            }
+
+            function cleanVoiceCommand(command) {
+                return command
+                    .toLowerCase()
+                    .trim()
+                    .replace(/\b(go to|navigate to|open|show|take me to|please)\b/g, '')
+                    .replace(/\btime\s+table\b/g, 'timetable')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+
+            function navigateTo(path, label) {
+                if (normalizePath(window.location.pathname) === normalizePath(path)) {
+                    notify(`Already on ${label}`, 'info');
+                    return;
+                }
+                notify(`Opening ${label}`, 'success');
+                window.location.href = path;
+            }
+
+            function runWhenOnPage(path, actionName) {
+                if (window.location.pathname === path) {
+                    runVoiceAction(actionName);
+                    return;
+                }
+
+                sessionStorage.setItem('pendingVoiceAction', actionName);
+                window.location.href = path;
+            }
+
+            function clickElement(selector, successMessage, errorMessage) {
+                const element = document.querySelector(selector);
+                if (!element) {
+                    notify(errorMessage, 'error');
+                    return false;
+                }
+
+                if (element.disabled || element.getAttribute('aria-disabled') === 'true') {
+                    notify(errorMessage, 'error');
+                    return false;
+                }
+
+                element.click();
+                notify(successMessage, 'success');
+                return true;
+            }
+
+            function focusSearch(command) {
+                const searchTerm = command.replace(/^search\s+/, '').trim();
+                const searchInput = document.querySelector(
+                    '#search-input, .classroom-search, input[type="search"], input[placeholder*="Search"], input[placeholder*="search"]'
+                );
+
+                if (!searchInput) {
+                    notify('No search field found on this page', 'error');
+                    return;
+                }
+
+                searchInput.focus();
+                if (searchTerm) {
+                    searchInput.value = searchTerm;
+                    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    notify(`Searching for ${searchTerm}`, 'success');
+                } else {
+                    notify('Search field focused', 'success');
+                }
+            }
+
+            function runVoiceAction(actionName) {
+                const actions = {
+                    'generate-timetable': () => clickElement(
+                        '#generate-btn, #generate-empty-btn',
+                        'Generating timetable',
+                        'Generate timetable button is not available here'
+                    ),
+                    'export-timetable': () => {
+                        notify('Exporting timetable', 'success');
+                        window.location.href = '/api/export_timetable';
+                    },
+                    'clear-timetable': async () => {
+                        const clearButton = document.getElementById('clear-timetable-btn');
+                        if (clearButton) {
+                            clearButton.click();
+                            return;
+                        }
+                        notify('Clear timetable button is not available here', 'error');
+                    },
+                    'generate-exam-schedule': () => clickElement(
+                        '#generate-schedule-btn',
+                        'Generating exam schedule',
+                        'Generate exam schedule button is not available here'
+                    ),
+                    'export-exams': () => {
+                        notify('Exporting exam schedule', 'success');
+                        window.location.href = '/exams/api/export';
+                    },
+                    'add-teacher': () => clickElement(
+                        '#add-teacher-btn',
+                        'Opening teacher form',
+                        'Add teacher button is not available here'
+                    ),
+                    'add-subject': () => clickElement(
+                        '#add-main-btn',
+                        'Opening subject form',
+                        'Select the required filters before adding a subject'
+                    ),
+                    'add-classroom': () => clickElement(
+                        '#add-classroom-btn',
+                        'Opening classroom form',
+                        'Add classroom button is not available here'
+                    ),
+                    'add-section': () => clickElement(
+                        '#add-section-btn',
+                        'Opening section form',
+                        'Select the required filters before adding a section'
+                    ),
+                    'add-student': () => clickElement(
+                        '#add-student-btn',
+                        'Opening student form',
+                        'Select a section before adding a student'
+                    ),
+                    'add-exam': () => clickElement(
+                        '#add-exam-btn, #add-exam-empty-btn',
+                        'Opening exam form',
+                        'Add exam button is not available here'
+                    )
+                };
+
+                if (actions[actionName]) actions[actionName]();
+            }
+
+            function handleVoiceCommand(command) {
+                command = cleanVoiceCommand(command);
+                if (!command) return;
+
+                if (hasAny(command, ['stop listening', 'turn off voice', 'disable voice'])) {
+                    if (recognition && isListening) recognition.stop();
+                    notify('Voice commands stopped', 'info');
+                }
+                else if (hasAny(command, ['dark mode', 'high contrast'])) {
+                    highContrastToggle.click();
+                    notify('Dark mode toggled', 'success');
+                }
+                else if (hasAny(command, ['dyslexia', 'easy reading'])) {
+                    dyslexiaToggle.click();
+                    notify('Dyslexia friendly mode toggled', 'success');
+                }
+                else if (hasAny(command, ['voice help', 'command help', 'commands help', 'show commands', 'list commands'])) {
+                    openVoiceHelp();
+                    notify('Opening voice command help', 'success');
+                }
+                else if (command.startsWith('search')) {
+                    focusSearch(command);
+                }
+                else if (hasAny(command, ['generate timetable', 'create timetable', 'make timetable', 'generate time table', 'create time table', 'make time table'])) {
+                    runWhenOnPage('/timetable', 'generate-timetable');
+                }
+                else if (hasAny(command, ['export timetable', 'download timetable', 'export time table', 'download time table'])) {
+                    runVoiceAction('export-timetable');
+                }
+                else if (hasAny(command, ['clear timetable', 'delete timetable', 'reset timetable', 'clear time table', 'delete time table', 'reset time table'])) {
+                    runWhenOnPage('/timetable', 'clear-timetable');
+                }
+                else if (hasAny(command, ['generate exam schedule', 'create exam schedule', 'schedule exams'])) {
+                    runWhenOnPage('/exams', 'generate-exam-schedule');
+                }
+                else if (hasAny(command, ['export exams', 'download exams', 'export exam schedule', 'download exam schedule'])) {
+                    runVoiceAction('export-exams');
+                }
+                else if (hasAny(command, ['add teacher', 'new teacher'])) {
+                    runWhenOnPage('/staff', 'add-teacher');
+                }
+                else if (hasAny(command, ['add subject', 'new subject', 'add course', 'new course'])) {
+                    runWhenOnPage('/subjects', 'add-subject');
+                }
+                else if (hasAny(command, ['add classroom', 'new classroom', 'add class room', 'new class room'])) {
+                    runWhenOnPage('/classrooms', 'add-classroom');
+                }
+                else if (hasAny(command, ['add section', 'new section', 'add batch', 'new batch'])) {
+                    runWhenOnPage('/sections', 'add-section');
+                }
+                else if (hasAny(command, ['add student', 'new student'])) {
+                    runWhenOnPage('/sections', 'add-student');
+                }
+                else if (hasAny(command, ['add exam', 'new exam'])) {
+                    runWhenOnPage('/exams', 'add-exam');
+                }
+                else if (hasAny(command, ['attendance', 'mark attendance'])) {
+                    navigateTo('/attendance/', 'attendance');
+                }
+                else if (hasAny(command, ['analytics', 'security', 'audit', 'integrity'])) {
+                    navigateTo('/analytics/', 'security & analytics');
+                }
+                else if (hasAny(command, ['dashboard', 'home'])) {
+                    navigateTo('/dashboard', 'dashboard');
+                }
+                else if (hasAny(command, ['subject', 'subjects', 'course', 'courses'])) {
+                    navigateTo('/subjects', 'subjects');
+                }
+                else if (hasAny(command, ['structure', 'semester', 'semesters', 'grade', 'grades', 'stream', 'streams'])) {
+                    navigateTo('/structure', 'structure');
+                }
+                else if (hasAny(command, ['timetable', 'schedule'])) {
+                    navigateTo('/timetable', 'timetable');
+                }
+                else if (hasAny(command, ['classroom', 'class room', 'classrooms', 'rooms'])) {
+                    navigateTo('/classrooms', 'classrooms');
+                }
+                else if (hasAny(command, ['teacher', 'teachers', 'staff'])) {
+                    navigateTo('/staff', 'teachers');
+                }
+                else if (hasAny(command, ['student', 'students', 'section', 'sections', 'batch', 'batches'])) {
+                    navigateTo('/sections', 'sections');
+                }
+                else if (hasAny(command, ['exam', 'exams'])) {
+                    navigateTo('/exams', 'exams');
+                }
+                else if (
+                    command.includes('logout') ||
+                    command.includes('log out') ||
+                    command.includes('sign out')
+                ) {
+                    window.location.href = '/logout';
+                }
+                else {
+                    notify("Command not recognized: " + command, "error");
+                }
+            }
+
+            const pendingVoiceAction = sessionStorage.getItem('pendingVoiceAction');
+            if (pendingVoiceAction) {
+                sessionStorage.removeItem('pendingVoiceAction');
+                setTimeout(() => runVoiceAction(pendingVoiceAction), 800);
+            }
+
+            function updateAccessibilityIndicator(indicatorId, isEnabled) {
+                const indicator = document.getElementById(indicatorId);
+                if (indicator) {
+                    if (isEnabled) {
+                        indicator.classList.add('bg-green-500', 'border-green-500');
+                        indicator.classList.remove('border-gray-400');
+                        indicator.innerHTML = '<svg class="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg>';
+                    } else {
+                        indicator.classList.remove('bg-green-500', 'border-green-500');
+                        indicator.classList.add('border-gray-400');
+                        indicator.innerHTML = '';
+                    }
+                }
+            }
+
+            if (localStorage.getItem('dark-mode') === 'true') {
+                document.documentElement.classList.add('dark');
+                updateAccessibilityIndicator('high-contrast-indicator', true);
+            }
+
+            if (localStorage.getItem('dyslexia-friendly') === 'true') {
+                document.body.classList.add('dyslexia-friendly');
+                updateAccessibilityIndicator('dyslexia-indicator', true);
+            }
+
+            document.addEventListener('keydown', (e) => {
+                if (e.altKey && e.key === 'a') {
+                    e.preventDefault();
+                    accessibilityToggle.click();
+                }
+                if (e.altKey && e.key === 'm') {
+                    e.preventDefault();
+                    sidebarToggle.click();
+                }
+                if (e.key === 'Escape') {
+                    closeVoiceHelp();
+                }
+            });
+
+            document.addEventListener('click', (event) => {
+                if (!accessibilityToggle.contains(event.target) && !accessibilityPanel.contains(event.target)) {
+                    accessibilityPanel.classList.add('hidden');
+                }
+            });
+        });
+    </script>
+
+    {% block scripts %}{% endblock %}
+</body>
+
+</html>
