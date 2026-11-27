@@ -560,7 +560,7 @@ def mark_student_attendance():
     SecurityAuditLog.log_event(
         action='ATTENDANCE_MARKED',
         details=(
-            f"Student '{actor.username}' marked Present for '{subject_name}' at {distance}m "
+            f"Student '{actor.username}' marked Present for '{subject_name}' "
             f"(Device {device_cookie_hash[:10]}..., HMAC signed)"
         ),
         user=actor,
@@ -570,7 +570,7 @@ def mark_student_attendance():
 
     return json_with_device_cookie({
         'success': True,
-        'message': f'Attendance marked successfully for {subject_name}! ({distance}m from classroom, device bound)',
+        'message': f'Attendance marked successfully for {subject_name}!',
         'distance_meters': distance,
         'subject': subject_name
     })
