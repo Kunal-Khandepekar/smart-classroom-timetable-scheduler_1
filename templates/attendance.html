@@ -1,564 +1,671 @@
-{% extends "base.html" %}
-{% block title %}Smart Geofenced Attendance{% endblock %}
-
-{% block header %}
+{% extends "base.html" %} {% block title %}Smart Geofenced Attendance{% endblock
+%} {% block header %}
 <div>
-    <h2 class="text-xl font-bold text-gray-800">Geofenced Smart Attendance</h2>
-    <p class="text-xs text-gray-500">Time-bound OTP + Haversine GPS geofencing + 1-Device-1-Student anti-proxy binding</p>
+  <h2 class="text-xl font-bold text-gray-800">Geofenced Smart Attendance</h2>
+  <p class="text-xs text-gray-500">
+    Time-bound OTP + Haversine GPS geofencing + 1-Device-1-Student anti-proxy
+    binding
+  </p>
 </div>
-{% endblock %}
-
-{% block content %}
+{% endblock %} {% block content %}
 <div class="space-y-6">
+  {% if role in ['admin', 'teacher'] %} {% set level1_label = 'School Group' if
+  app_mode == 'school' else 'Semester' %} {% set level2_label = 'Grade' if
+  app_mode == 'school' else 'Department' %}
 
-    {% if role in ['admin', 'teacher'] %}
-    {% set level1_label = 'School Group' if app_mode == 'school' else 'Semester' %}
-    {% set level2_label = 'Grade' if app_mode == 'school' else 'Department' %}
+  <!-- ADMIN / TEACHER: GENERATE ATTENDANCE CODE -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="glass-card p-6 space-y-4">
+      <h3 class="text-lg font-bold text-gray-800">
+        1. Generate Classroom Attendance Code
+      </h3>
+      <p class="text-xs text-gray-500">
+        Select Semester, Department, and Section to anchor the classroom GPS
+        center and generate a time-bound code.
+      </p>
 
-    <!-- ADMIN / TEACHER: GENERATE ATTENDANCE CODE -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="glass-card p-6 space-y-4">
-            <h3 class="text-lg font-bold text-gray-800">1. Generate Classroom Attendance Code</h3>
-            <p class="text-xs text-gray-500">
-                Select Semester, Department, and Section to anchor the classroom GPS center and generate a time-bound code.
-            </p>
-
-            <!-- CASCADING DROPDOWNS: SEMESTER -> DEPARTMENT -> SECTION -->
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                    <label for="semester-select" class="block text-xs font-semibold text-gray-700 mb-1">
-                        {{ level1_label }}
-                    </label>
-                    <select id="semester-select" onchange="onSemesterChange()"
-                        class="input-base w-full px-3 py-2.5 rounded-lg text-sm">
-                        <option value="">Select {{ level1_label }}</option>
-                        {% for item in hierarchy_data %}
-                        <option value="{{ item.id }}">{{ item.name }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div>
-                    <label for="department-select" class="block text-xs font-semibold text-gray-700 mb-1">
-                        {{ level2_label }}
-                    </label>
-                    <select id="department-select" onchange="onDepartmentChange()" disabled
-                        class="input-base w-full px-3 py-2.5 rounded-lg text-sm disabled:opacity-60">
-                        <option value="">Select {{ level2_label }}</option>
-                    </select>
-                </div>
-
-                <div>
-                    <label for="section-select" class="block text-xs font-semibold text-gray-700 mb-1">
-                        Section
-                    </label>
-                    <select id="section-select" disabled
-                        class="input-base w-full px-3 py-2.5 rounded-lg text-sm disabled:opacity-60">
-                        <option value="">Select Section</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-4">
-                <div>
-                    <label for="radius-input" class="block text-sm font-medium text-gray-700 mb-1">Allowed Radius (meters)</label>
-                    <input id="radius-input" type="number" value="50" min="5" max="500"
-                        class="input-base w-full px-3 py-2 rounded-lg">
-                </div>
-                <div>
-                    <label for="duration-input" class="block text-sm font-medium text-gray-700 mb-1">Code Validity (minutes)</label>
-                    <input id="duration-input" type="number" value="5" min="1" max="60"
-                        class="input-base w-full px-3 py-2 rounded-lg">
-                </div>
-            </div>
-
-            <div id="teacher-gps-status" class="text-xs px-3 py-2 rounded-lg bg-blue-50 text-blue-700">
-                Capturing classroom GPS anchor...
-            </div>
-
-            <button id="generate-otp-btn" onclick="generateAttendanceCode()"
-                class="btn-primary w-full py-3 rounded-lg font-semibold shadow hover:opacity-95">
-                Generate Geofenced Attendance Code
-            </button>
-        </div>
-
-        <!-- ACTIVE OTP DISPLAY CARD -->
-        <div class="glass-card p-6 flex flex-col justify-between">
-            <div>
-                <div class="flex items-center justify-between">
-                    <h3 class="text-lg font-bold text-gray-800">2. Active Session Code</h3>
-                    <span id="session-badge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600">
-                        Inactive
-                    </span>
-                </div>
-                <p id="active-class-label" class="text-xs text-gray-500 mt-1">No active attendance session</p>
-
-                <div class="my-6 p-6 rounded-xl bg-indigo-50 border-2 border-dashed border-indigo-300 text-center">
-                    <div class="text-xs uppercase tracking-widest text-indigo-500 font-semibold">Share With Students In Class</div>
-                    <div id="otp-display" class="mt-2 text-5xl font-extrabold tracking-[0.25em] text-indigo-700 font-mono">
-                        ------
-                    </div>
-                    <div id="otp-timer" class="mt-2 text-sm font-medium text-gray-600">
-                        Generate a code to start timer
-                    </div>
-                </div>
-
-                <div id="geofence-meta" class="text-xs text-gray-500 space-y-1"></div>
-            </div>
-
-            <button id="close-session-btn" onclick="closeActiveSession()"
-                class="hidden w-full py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold">
-                Close Session Early
-            </button>
-        </div>
-    </div>
-    {% endif %}
-
-    {% if role == 'student' %}
-    <!-- STUDENT: MARK ATTENDANCE WITH GPS + OTP + DEVICE BINDING -->
-    <div class="max-w-xl mx-auto glass-card p-6 space-y-5">
+      <!-- CASCADING DROPDOWNS: SEMESTER -> DEPARTMENT -> SECTION -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-            <h3 class="text-lg font-bold text-gray-800">Mark Classroom Attendance</h3>
-            <p class="text-xs text-gray-500 mt-1">
-                Enter the 6-character code shown by your teacher. Only <strong>1 student per device</strong> is allowed inside the classroom radius.
-            </p>
-        </div>
-
-        <div id="student-gps-box" class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between">
-            <span id="student-gps-text">Detecting your GPS location...</span>
-            <button type="button" onclick="refreshStudentGPS()" class="underline font-semibold ml-3">Refresh GPS</button>
-        </div>
-
-        <div id="device-fp-box" class="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-800 flex items-center justify-between">
-            <span id="device-fp-text">Generating cryptographic device fingerprint...</span>
-            <span class="px-2 py-0.5 rounded bg-indigo-100 font-semibold">1 Device = 1 Student</span>
+          <label
+            for="semester-select"
+            class="block text-xs font-semibold text-gray-700 mb-1"
+          >
+            {{ level1_label }}
+          </label>
+          <select
+            id="semester-select"
+            onchange="onSemesterChange()"
+            class="input-base w-full px-3 py-2.5 rounded-lg text-sm"
+          >
+            <option value="">Select {{ level1_label }}</option>
+            {% for item in hierarchy_data %}
+            <option value="{{ item.id }}">{{ item.name }}</option>
+            {% endfor %}
+          </select>
         </div>
 
         <div>
-            <label for="attendance-code-input" class="block text-sm font-semibold text-gray-700 mb-1">
-                Attendance Code
-            </label>
-            <input id="attendance-code-input" type="text" maxlength="6" placeholder="e.g. A7K9P2"
-                class="input-base w-full px-4 py-3 rounded-lg text-center text-2xl font-mono font-bold tracking-[0.3em] uppercase">
+          <label
+            for="department-select"
+            class="block text-xs font-semibold text-gray-700 mb-1"
+          >
+            {{ level2_label }}
+          </label>
+          <select
+            id="department-select"
+            onchange="onDepartmentChange()"
+            disabled
+            class="input-base w-full px-3 py-2.5 rounded-lg text-sm disabled:opacity-60"
+          >
+            <option value="">Select {{ level2_label }}</option>
+          </select>
         </div>
 
-        <div id="student-result-banner" class="hidden p-4 rounded-lg text-sm font-medium"></div>
+        <div>
+          <label
+            for="section-select"
+            class="block text-xs font-semibold text-gray-700 mb-1"
+          >
+            Section
+          </label>
+          <select
+            id="section-select"
+            disabled
+            class="input-base w-full px-3 py-2.5 rounded-lg text-sm disabled:opacity-60"
+          >
+            <option value="">Select Section</option>
+          </select>
+        </div>
+      </div>
 
-        <button id="mark-attendance-btn" onclick="submitStudentAttendance()"
-            class="btn-primary w-full py-3 rounded-lg font-semibold shadow">
-            Verify Device, Location &amp; Mark Attendance
-        </button>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label
+            for="radius-input"
+            class="block text-sm font-medium text-gray-700 mb-1"
+            >Allowed Radius (meters)</label
+          >
+          <input
+            id="radius-input"
+            type="number"
+            value="50"
+            min="5"
+            max="500"
+            class="input-base w-full px-3 py-2 rounded-lg"
+          />
+        </div>
+        <div>
+          <label
+            for="duration-input"
+            class="block text-sm font-medium text-gray-700 mb-1"
+            >Code Validity (minutes)</label
+          >
+          <input
+            id="duration-input"
+            type="number"
+            value="5"
+            min="1"
+            max="60"
+            class="input-base w-full px-3 py-2 rounded-lg"
+          />
+        </div>
+      </div>
+
+      <div
+        id="teacher-gps-status"
+        class="text-xs px-3 py-2 rounded-lg bg-blue-50 text-blue-700"
+      >
+        Capturing classroom GPS anchor...
+      </div>
+
+      <button
+        id="generate-otp-btn"
+        onclick="generateAttendanceCode()"
+        class="btn-primary w-full py-3 rounded-lg font-semibold shadow hover:opacity-95"
+      >
+        Generate Geofenced Attendance Code
+      </button>
     </div>
-    {% endif %}
 
-    <!-- TAMPER-EVIDENT ATTENDANCE RECORDS TABLE -->
-    <div class="glass-card overflow-hidden">
-        <div class="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-            <div>
-                <h3 class="font-bold text-gray-800">Verified Attendance Log</h3>
-                <p class="text-xs text-gray-500">Every record is geofence-checked, device-bound, and signed with HMAC-SHA256</p>
-            </div>
-            <button onclick="loadAttendanceData()" class="text-xs font-semibold text-indigo-600 hover:underline">
-                Refresh
-            </button>
+    <!-- ACTIVE OTP DISPLAY CARD -->
+    <div class="glass-card p-6 flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between">
+          <h3 class="text-lg font-bold text-gray-800">
+            2. Active Session Code
+          </h3>
+          <span
+            id="session-badge"
+            class="px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600"
+          >
+            Inactive
+          </span>
         </div>
-        <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm">
-                <thead>
-                    <tr>
-                        <th class="px-4 py-3">Student</th>
-                        <th class="px-4 py-3">Batch / Section</th>
-                        <th class="px-4 py-3">Subject / Course</th>
-                        <th class="px-4 py-3">Room</th>
-                        <th class="px-4 py-3">Date &amp; Time</th>
-                        <th class="px-4 py-3">Distance</th>
-                        <th class="px-4 py-3">Bound Device</th>
-                        <th class="px-4 py-3">Integrity</th>
-                    </tr>
-                </thead>
-                <tbody id="attendance-table-body">
-                    <tr><td colspan="8" class="px-4 py-6 text-center text-gray-500">Loading attendance records...</td></tr>
-                </tbody>
-            </table>
+        <p id="active-class-label" class="text-xs text-gray-500 mt-1">
+          No active attendance session
+        </p>
+
+        <div
+          class="my-6 p-6 rounded-xl bg-indigo-50 border-2 border-dashed border-indigo-300 text-center"
+        >
+          <div
+            class="text-xs uppercase tracking-widest text-indigo-500 font-semibold"
+          >
+            Share With Students In Class
+          </div>
+          <div
+            id="otp-display"
+            class="mt-2 text-5xl font-extrabold tracking-[0.25em] text-indigo-700 font-mono"
+          >
+            ------
+          </div>
+          <div id="otp-timer" class="mt-2 text-sm font-medium text-gray-600">
+            Generate a code to start timer
+          </div>
         </div>
+
+        <div id="geofence-meta" class="text-xs text-gray-500 space-y-1"></div>
+      </div>
+
+      <button
+        id="close-session-btn"
+        onclick="closeActiveSession()"
+        class="hidden w-full py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold"
+      >
+        Close Session Early
+      </button>
     </div>
+  </div>
+  {% endif %} {% if role == 'student' %}
+  <!-- STUDENT: MARK ATTENDANCE WITH GPS + OTP + DEVICE BINDING -->
+  <div class="max-w-xl mx-auto glass-card p-6 space-y-5">
+    <div>
+      <h3 class="text-lg font-bold text-gray-800">Mark Classroom Attendance</h3>
+      <p class="text-xs text-gray-500 mt-1">
+        Enter the 6-character code shown by your teacher. Only
+        <strong>1 student per device</strong> is allowed inside the classroom
+        radius.
+      </p>
+    </div>
+
+    <div
+      id="student-gps-box"
+      class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between"
+    >
+      <span id="student-gps-text">Detecting your GPS location...</span>
+      <button
+        type="button"
+        onclick="refreshStudentGPS()"
+        class="underline font-semibold ml-3"
+      >
+        Refresh GPS
+      </button>
+    </div>
+
+    <div
+      id="device-fp-box"
+      class="hidden p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-800 flex items-center justify-between"
+    >
+      <span id="device-fp-text"
+        >Generating cryptographic device fingerprint...</span
+      >
+      <span class="px-2 py-0.5 rounded bg-indigo-100 font-semibold"
+        >1 Device = 1 Student</span
+      >
+    </div>
+
+    <div>
+      <label
+        for="attendance-code-input"
+        class="block text-sm font-semibold text-gray-700 mb-1"
+      >
+        Attendance Code
+      </label>
+      <input
+        id="attendance-code-input"
+        type="text"
+        maxlength="6"
+        placeholder="e.g. A7K9P2"
+        class="input-base w-full px-4 py-3 rounded-lg text-center text-2xl font-mono font-bold tracking-[0.3em] uppercase"
+      />
+    </div>
+
+    <div
+      id="student-result-banner"
+      class="hidden p-4 rounded-lg text-sm font-medium"
+    ></div>
+
+    <button
+      id="mark-attendance-btn"
+      onclick="submitStudentAttendance()"
+      class="btn-primary w-full py-3 rounded-lg font-semibold shadow"
+    >
+      Verify Device, Location &amp; Mark Attendance
+    </button>
+  </div>
+  {% endif %}
+
+  <!-- TAMPER-EVIDENT ATTENDANCE RECORDS TABLE -->
+  <div class="glass-card overflow-hidden">
+    <div
+      class="px-6 py-4 border-b border-gray-200 flex items-center justify-between"
+    >
+      <div>
+        <h3 class="font-bold text-gray-800">Verified Attendance Log</h3>
+        <p class="text-xs text-gray-500">
+          Every record is geofence-checked, device-bound, and signed with
+          HMAC-SHA256
+        </p>
+      </div>
+      <button
+        onclick="loadAttendanceData()"
+        class="text-xs font-semibold text-indigo-600 hover:underline"
+      >
+        Refresh
+      </button>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead>
+          <tr>
+            <th class="px-4 py-3">Student</th>
+            <th class="px-4 py-3">Batch / Section</th>
+            <th class="px-4 py-3">Subject / Course</th>
+            <th class="px-4 py-3">Room</th>
+            <th class="px-4 py-3">Date &amp; Time</th>
+            <th class="px-4 py-3">Distance</th>
+            <th class="px-4 py-3">Bound Device</th>
+            <th class="px-4 py-3">Integrity</th>
+          </tr>
+        </thead>
+        <tbody id="attendance-table-body">
+          <tr>
+            <td colspan="8" class="px-4 py-6 text-center text-gray-500">
+              Loading attendance records...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
 <script>
-const STRUCTURE_DATA = {{ hierarchy_data | tojson }};
-let currentLat = null;
-let currentLng = null;
-let currentAccuracy = null;
-let deviceFingerprint = null;
-let activeSessionId = null;
-let countdownInterval = null;
+  const STRUCTURE_DATA = {{ hierarchy_data | tojson }};
+  let currentLat = null;
+  let currentLng = null;
+  let currentAccuracy = null;
+  let deviceFingerprint = null;
+  let activeSessionId = null;
+  let countdownInterval = null;
 
-function esc(val) {
-    return String(val ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
+  function esc(val) {
+      return String(val ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
 
-// --- Deterministic Hardware + GPU Canvas Device Fingerprint ---
-async function computeDeviceFingerprint() {
-    let canvasSig = 'no-canvas';
-    try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 220;
-        canvas.height = 40;
-        const ctx = canvas.getContext('2d');
-        ctx.textBaseline = 'top';
-        ctx.font = '14px Arial';
-        ctx.fillStyle = '#3D52A0';
-        ctx.fillRect(10, 5, 80, 20);
-        ctx.fillStyle = '#111827';
-        ctx.fillText('ADYPU-AntiProxy-FP-v1', 12, 8);
-        canvasSig = canvas.toDataURL();
-    } catch (e) {}
+  // --- Deterministic Hardware + GPU Canvas Device Fingerprint ---
+  async function computeDeviceFingerprint() {
+      let canvasSig = 'no-canvas';
+      try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 220;
+          canvas.height = 40;
+          const ctx = canvas.getContext('2d');
+          ctx.textBaseline = 'top';
+          ctx.font = '14px Arial';
+          ctx.fillStyle = '#3D52A0';
+          ctx.fillRect(10, 5, 80, 20);
+          ctx.fillStyle = '#111827';
+          ctx.fillText('ADYPU-AntiProxy-FP-v1', 12, 8);
+          canvasSig = canvas.toDataURL();
+      } catch (e) {}
 
-    const rawSignals = [
-        navigator.userAgent || '',
-        navigator.platform || '',
-        navigator.language || '',
-        `${screen.width}x${screen.height}x${screen.colorDepth}`,
-        String(navigator.hardwareConcurrency || ''),
-        String(navigator.deviceMemory || ''),
-        Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-        canvasSig
-    ].join('||');
+      const rawSignals = [
+          navigator.userAgent || '',
+          navigator.platform || '',
+          navigator.language || '',
+          `${screen.width}x${screen.height}x${screen.colorDepth}`,
+          String(navigator.hardwareConcurrency || ''),
+          String(navigator.deviceMemory || ''),
+          Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          canvasSig
+      ].join('||');
 
-    if (window.crypto && window.crypto.subtle) {
-        const encoder = new TextEncoder();
-        const hashBuffer = await window.crypto.subtle.digest('SHA-256', encoder.encode(rawSignals));
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-    }
+      if (window.crypto && window.crypto.subtle) {
+          const encoder = new TextEncoder();
+          const hashBuffer = await window.crypto.subtle.digest('SHA-256', encoder.encode(rawSignals));
+          const hashArray = Array.from(new Uint8Array(hashBuffer));
+          return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+      }
 
-    // Fallback deterministic 64-char hex digest
-    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-    for (let i = 0; i < rawSignals.length; i++) {
-        const ch = rawSignals.charCodeAt(i);
-        h1 = Math.imul(h1 ^ ch, 2654435761);
-        h2 = Math.imul(h2 ^ ch, 1597334677);
-    }
-    return (Math.abs(h1).toString(16).padStart(8, '0') + Math.abs(h2).toString(16).padStart(8, '0')).repeat(4);
-}
+      // Fallback deterministic 64-char hex digest
+      let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+      for (let i = 0; i < rawSignals.length; i++) {
+          const ch = rawSignals.charCodeAt(i);
+          h1 = Math.imul(h1 ^ ch, 2654435761);
+          h2 = Math.imul(h2 ^ ch, 1597334677);
+      }
+      return (Math.abs(h1).toString(16).padStart(8, '0') + Math.abs(h2).toString(16).padStart(8, '0')).repeat(4);
+  }
 
-async function initDeviceFingerprint() {
-    deviceFingerprint = await computeDeviceFingerprint();
-    const fpText = document.getElementById('device-fp-text');
-    if (fpText) {
-        fpText.textContent = `Hardware Fingerprint Locked: ${deviceFingerprint.slice(0, 14)}...`;
-    }
-}
+  async function initDeviceFingerprint() {
+      deviceFingerprint = await computeDeviceFingerprint();
+      const fpText = document.getElementById('device-fp-text');
+      if (fpText) {
+          fpText.textContent = `Hardware Fingerprint Locked: ${deviceFingerprint.slice(0, 14)}...`;
+      }
+  }
 
-function onSemesterChange() {
-    const semSelect = document.getElementById('semester-select');
-    const deptSelect = document.getElementById('department-select');
-    const secSelect = document.getElementById('section-select');
-    if (!semSelect || !deptSelect || !secSelect) return;
+  function onSemesterChange() {
+      const semSelect = document.getElementById('semester-select');
+      const deptSelect = document.getElementById('department-select');
+      const secSelect = document.getElementById('section-select');
+      if (!semSelect || !deptSelect || !secSelect) return;
 
-    const semId = parseInt(semSelect.value, 10);
-    deptSelect.innerHTML = '<option value="">Select Department</option>';
-    secSelect.innerHTML = '<option value="">Select Section</option>';
-    secSelect.disabled = true;
+      const semId = parseInt(semSelect.value, 10);
+      deptSelect.innerHTML = '<option value="">Select Department</option>';
+      secSelect.innerHTML = '<option value="">Select Section</option>';
+      secSelect.disabled = true;
 
-    const semObj = STRUCTURE_DATA.find(item => item.id === semId);
-    if (!semObj || !semObj.children || semObj.children.length === 0) {
-        deptSelect.disabled = true;
-        return;
-    }
+      const semObj = STRUCTURE_DATA.find(item => item.id === semId);
+      if (!semObj || !semObj.children || semObj.children.length === 0) {
+          deptSelect.disabled = true;
+          return;
+      }
 
-    semObj.children.forEach(dept => {
-        const opt = document.createElement('option');
-        opt.value = dept.id;
-        opt.textContent = dept.name;
-        deptSelect.appendChild(opt);
-    });
-    deptSelect.disabled = false;
-}
+      semObj.children.forEach(dept => {
+          const opt = document.createElement('option');
+          opt.value = dept.id;
+          opt.textContent = dept.name;
+          deptSelect.appendChild(opt);
+      });
+      deptSelect.disabled = false;
+  }
 
-function onDepartmentChange() {
-    const semSelect = document.getElementById('semester-select');
-    const deptSelect = document.getElementById('department-select');
-    const secSelect = document.getElementById('section-select');
-    if (!semSelect || !deptSelect || !secSelect) return;
+  function onDepartmentChange() {
+      const semSelect = document.getElementById('semester-select');
+      const deptSelect = document.getElementById('department-select');
+      const secSelect = document.getElementById('section-select');
+      if (!semSelect || !deptSelect || !secSelect) return;
 
-    const semId = parseInt(semSelect.value, 10);
-    const deptId = parseInt(deptSelect.value, 10);
-    secSelect.innerHTML = '<option value="">Select Section</option>';
+      const semId = parseInt(semSelect.value, 10);
+      const deptId = parseInt(deptSelect.value, 10);
+      secSelect.innerHTML = '<option value="">Select Section</option>';
 
-    const semObj = STRUCTURE_DATA.find(item => item.id === semId);
-    const deptObj = semObj && semObj.children ? semObj.children.find(d => d.id === deptId) : null;
+      const semObj = STRUCTURE_DATA.find(item => item.id === semId);
+      const deptObj = semObj && semObj.children ? semObj.children.find(d => d.id === deptId) : null;
 
-    if (!deptObj || !deptObj.sections || deptObj.sections.length === 0) {
-        secSelect.disabled = true;
-        return;
-    }
+      if (!deptObj || !deptObj.sections || deptObj.sections.length === 0) {
+          secSelect.disabled = true;
+          return;
+      }
 
-    deptObj.sections.forEach(sec => {
-        const opt = document.createElement('option');
-        opt.value = sec.id;
-        opt.textContent = sec.name;
-        secSelect.appendChild(opt);
-    });
-    secSelect.disabled = false;
-}
+      deptObj.sections.forEach(sec => {
+          const opt = document.createElement('option');
+          opt.value = sec.id;
+          opt.textContent = sec.name;
+          secSelect.appendChild(opt);
+      });
+      secSelect.disabled = false;
+  }
 
-function captureGPS(onSuccess, onError) {
-    if (!navigator.geolocation) {
-        onError('Geolocation is not supported by this browser.');
-        return;
-    }
-    navigator.geolocation.getCurrentPosition(
-        (pos) => {
-            currentLat = pos.coords.latitude;
-            currentLng = pos.coords.longitude;
-            currentAccuracy = pos.coords.accuracy;
-            onSuccess(currentLat, currentLng, currentAccuracy);
-        },
-        (err) => {
-            onError(err.message || 'Location permission denied.');
-        },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
-}
+  function captureGPS(onSuccess, onError) {
+      if (!navigator.geolocation) {
+          onError('Geolocation is not supported by this browser.');
+          return;
+      }
+      navigator.geolocation.getCurrentPosition(
+          (pos) => {
+              currentLat = pos.coords.latitude;
+              currentLng = pos.coords.longitude;
+              currentAccuracy = pos.coords.accuracy;
+              onSuccess(currentLat, currentLng, currentAccuracy);
+          },
+          (err) => {
+              onError(err.message || 'Location permission denied.');
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+  }
 
-function refreshStudentGPS() {
-    const box = document.getElementById('student-gps-box');
-    const txt = document.getElementById('student-gps-text');
-    if (!txt) return;
-    txt.textContent = 'Requesting high-accuracy GPS...';
-    captureGPS(
-        (lat, lng, acc) => {
-            box.className = 'p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between';
-            txt.textContent = `GPS Locked: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(acc)}m)`;
-        },
-        (errMsg) => {
-            box.className = 'p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between';
-            txt.textContent = `GPS Error: ${errMsg}`;
-        }
-    );
-}
+  function refreshStudentGPS() {
+      const box = document.getElementById('student-gps-box');
+      const txt = document.getElementById('student-gps-text');
+      if (!txt) return;
+      txt.textContent = 'Requesting high-accuracy GPS...';
+      captureGPS(
+          (lat, lng, acc) => {
+              box.className = 'p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between';
+              txt.textContent = `GPS Locked: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(acc)}m)`;
+          },
+          (errMsg) => {
+              box.className = 'p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between';
+              txt.textContent = `GPS Error: ${errMsg}`;
+          }
+      );
+  }
 
-function initTeacherGPS() {
-    const el = document.getElementById('teacher-gps-status');
-    if (!el) return;
-    captureGPS(
-        (lat, lng, acc) => {
-            el.className = 'text-xs px-3 py-2 rounded-lg bg-emerald-50 text-emerald-700';
-            el.textContent = `Classroom GPS Anchor Ready: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(acc)}m)`;
-        },
-        (errMsg) => {
-            el.className = 'text-xs px-3 py-2 rounded-lg bg-amber-50 text-amber-700';
-            el.textContent = `GPS Warning (${errMsg}) — will use saved classroom coordinates if available.`;
-        }
-    );
-}
+  function initTeacherGPS() {
+      const el = document.getElementById('teacher-gps-status');
+      if (!el) return;
+      captureGPS(
+          (lat, lng, acc) => {
+              el.className = 'text-xs px-3 py-2 rounded-lg bg-emerald-50 text-emerald-700';
+              el.textContent = `Classroom GPS Anchor Ready: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(acc)}m)`;
+          },
+          (errMsg) => {
+              el.className = 'text-xs px-3 py-2 rounded-lg bg-amber-50 text-amber-700';
+              el.textContent = `GPS Warning (${errMsg}) — will use saved classroom coordinates if available.`;
+          }
+      );
+  }
 
-function startCountdown(expiresAtIso) {
-    if (countdownInterval) clearInterval(countdownInterval);
-    const expiresTime = new Date(expiresAtIso).getTime();
+  function startCountdown(expiresAtIso) {
+      if (countdownInterval) clearInterval(countdownInterval);
+      const expiresTime = new Date(expiresAtIso).getTime();
 
-    countdownInterval = setInterval(() => {
-        const diff = Math.max(0, Math.floor((expiresTime - Date.now()) / 1000));
-        const mins = String(Math.floor(diff / 60)).padStart(2, '0');
-        const secs = String(diff % 60).padStart(2, '0');
-        const timerEl = document.getElementById('otp-timer');
-        if (timerEl) {
-            timerEl.textContent = diff > 0 ? `Expires in ${mins}:${secs}` : 'Session Expired';
-        }
-        if (diff <= 0) {
-            clearInterval(countdownInterval);
-            const badge = document.getElementById('session-badge');
-            if (badge) {
-                badge.textContent = 'Expired';
-                badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700';
-            }
-        }
-    }, 1000);
-}
+      countdownInterval = setInterval(() => {
+          const diff = Math.max(0, Math.floor((expiresTime - Date.now()) / 1000));
+          const mins = String(Math.floor(diff / 60)).padStart(2, '0');
+          const secs = String(diff % 60).padStart(2, '0');
+          const timerEl = document.getElementById('otp-timer');
+          if (timerEl) {
+              timerEl.textContent = diff > 0 ? `Expires in ${mins}:${secs}` : 'Session Expired';
+          }
+          if (diff <= 0) {
+              clearInterval(countdownInterval);
+              const badge = document.getElementById('session-badge');
+              if (badge) {
+                  badge.textContent = 'Expired';
+                  badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700';
+              }
+          }
+      }, 1000);
+  }
 
-function renderActiveSession(sess) {
-    const otpEl = document.getElementById('otp-display');
-    if (!otpEl) return;
+  function renderActiveSession(sess) {
+      const otpEl = document.getElementById('otp-display');
+      if (!otpEl) return;
 
-    if (!sess) {
-        activeSessionId = null;
-        otpEl.textContent = '------';
-        document.getElementById('session-badge').textContent = 'Inactive';
-        document.getElementById('active-class-label').textContent = 'No active attendance session';
-        document.getElementById('close-session-btn').classList.add('hidden');
-        return;
-    }
+      if (!sess) {
+          activeSessionId = null;
+          otpEl.textContent = '------';
+          document.getElementById('session-badge').textContent = 'Inactive';
+          document.getElementById('active-class-label').textContent = 'No active attendance session';
+          document.getElementById('close-session-btn').classList.add('hidden');
+          return;
+      }
 
-    activeSessionId = sess.session_id;
-    otpEl.textContent = sess.otp_code;
-    const badge = document.getElementById('session-badge');
-    badge.textContent = 'LIVE';
-    badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700';
-    document.getElementById('active-class-label').textContent = sess.class_label;
-    document.getElementById('geofence-meta').innerHTML =
-        `<div><strong>Geofence Center:</strong> ${sess.latitude.toFixed(5)}, ${sess.longitude.toFixed(5)}</div>` +
-        `<div><strong>Allowed Radius:</strong> ${sess.radius_meters} meters</div>`;
-    document.getElementById('close-session-btn').classList.remove('hidden');
-    startCountdown(sess.expires_at);
-}
+      activeSessionId = sess.session_id;
+      otpEl.textContent = sess.otp_code;
+      const badge = document.getElementById('session-badge');
+      badge.textContent = 'LIVE';
+      badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700';
+      document.getElementById('active-class-label').textContent = sess.class_label;
+      document.getElementById('geofence-meta').innerHTML =
+          `<div><strong>Geofence Center:</strong> ${sess.latitude.toFixed(5)}, ${sess.longitude.toFixed(5)}</div>` +
+          `<div><strong>Allowed Radius:</strong> ${sess.radius_meters} meters</div>`;
+      document.getElementById('close-session-btn').classList.remove('hidden');
+      startCountdown(sess.expires_at);
+  }
 
-async function generateAttendanceCode() {
-    const semId = document.getElementById('semester-select').value;
-    const deptId = document.getElementById('department-select').value;
-    const sectionId = document.getElementById('section-select').value;
+  async function generateAttendanceCode() {
+      const semId = document.getElementById('semester-select').value;
+      const deptId = document.getElementById('department-select').value;
+      const sectionId = document.getElementById('section-select').value;
 
-    if (!semId || !deptId || !sectionId) {
-        alert('Please select Semester, Department, and Section first.');
-        return;
-    }
+      if (!semId || !deptId || !sectionId) {
+          alert('Please select Semester, Department, and Section first.');
+          return;
+      }
 
-    const radius = document.getElementById('radius-input').value;
-    const duration = document.getElementById('duration-input').value;
+      const radius = document.getElementById('radius-input').value;
+      const duration = document.getElementById('duration-input').value;
 
-    const btn = document.getElementById('generate-otp-btn');
-    btn.disabled = true;
-    btn.textContent = 'Generating...';
+      const btn = document.getElementById('generate-otp-btn');
+      btn.disabled = true;
+      btn.textContent = 'Generating...';
 
-    try {
-        const res = await fetch('/attendance/api/generate-code', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                section_id: sectionId,
-                radius_meters: radius,
-                duration_minutes: duration,
-                latitude: currentLat,
-                longitude: currentLng
-            })
-        });
-        const data = await res.json();
-        if (data.success) {
-            renderActiveSession(data);
-        } else {
-            alert(data.message || data.error || 'Failed to generate code');
-        }
-    } catch (e) {
-        alert('Network error while generating attendance code.');
-    } finally {
-        btn.disabled = false;
-        btn.textContent = 'Generate Geofenced Attendance Code';
-    }
-}
+      try {
+          const res = await fetch('/attendance/api/generate-code', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                  section_id: sectionId,
+                  radius_meters: radius,
+                  duration_minutes: duration,
+                  latitude: currentLat,
+                  longitude: currentLng
+              })
+          });
+          const data = await res.json();
+          if (data.success) {
+              renderActiveSession(data);
+          } else {
+              alert(data.message || data.error || 'Failed to generate code');
+          }
+      } catch (e) {
+          alert('Network error while generating attendance code.');
+      } finally {
+          btn.disabled = false;
+          btn.textContent = 'Generate Geofenced Attendance Code';
+      }
+  }
 
-async function closeActiveSession() {
-    if (!activeSessionId) return;
-    await fetch(`/attendance/api/close-session/${activeSessionId}`, { method: 'POST' });
-    renderActiveSession(null);
-}
+  async function closeActiveSession() {
+      if (!activeSessionId) return;
+      await fetch(`/attendance/api/close-session/${activeSessionId}`, { method: 'POST' });
+      renderActiveSession(null);
+  }
 
-async function submitStudentAttendance() {
-    const code = document.getElementById('attendance-code-input').value.trim().toUpperCase();
-    const banner = document.getElementById('student-result-banner');
+  async function submitStudentAttendance() {
+      const code = document.getElementById('attendance-code-input').value.trim().toUpperCase();
+      const banner = document.getElementById('student-result-banner');
 
-    if (code.length !== 6) {
-        banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
-        banner.textContent = 'Please enter the 6-character attendance code.';
-        banner.classList.remove('hidden');
-        return;
-    }
+      if (code.length !== 6) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
+          banner.textContent = 'Please enter the 6-character attendance code.';
+          banner.classList.remove('hidden');
+          return;
+      }
 
-    if (currentLat === null || currentLng === null) {
-        banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-100 text-amber-800';
-        banner.textContent = 'Waiting for GPS location... Please allow location access and click Refresh GPS.';
-        banner.classList.remove('hidden');
-        refreshStudentGPS();
-        return;
-    }
+      if (currentLat === null || currentLng === null) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-100 text-amber-800';
+          banner.textContent = 'Waiting for GPS location... Please allow location access and click Refresh GPS.';
+          banner.classList.remove('hidden');
+          refreshStudentGPS();
+          return;
+      }
 
-    if (!deviceFingerprint) {
-        deviceFingerprint = await computeDeviceFingerprint();
-    }
+      if (!deviceFingerprint) {
+          deviceFingerprint = await computeDeviceFingerprint();
+      }
 
-    const btn = document.getElementById('mark-attendance-btn');
-    btn.disabled = true;
-    btn.textContent = 'Verifying Device, Geofence & Code...';
+      const btn = document.getElementById('mark-attendance-btn');
+      btn.disabled = true;
+      btn.textContent = 'Verifying Device, Geofence & Code...';
 
-    try {
-        const res = await fetch('/attendance/api/mark', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                code: code,
-                latitude: currentLat,
-                longitude: currentLng,
-                accuracy: currentAccuracy,
-                device_fingerprint: deviceFingerprint
-            })
-        });
-        const data = await res.json();
-        banner.classList.remove('hidden');
+      try {
+          const res = await fetch('/attendance/api/mark', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                  code: code,
+                  latitude: currentLat,
+                  longitude: currentLng,
+                  accuracy: currentAccuracy,
+                  device_fingerprint: deviceFingerprint
+              })
+          });
+          const data = await res.json();
+          banner.classList.remove('hidden');
 
-        if (data.success) {
-            banner.className = 'p-4 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-800';
-            banner.textContent = data.message;
-            document.getElementById('attendance-code-input').value = '';
-            loadAttendanceData();
-        } else {
-            banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
-            banner.textContent = data.message || data.error || 'Attendance rejected.';
-        }
-    } catch (e) {
-        banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
-        banner.textContent = 'Network error while submitting attendance.';
-        banner.classList.remove('hidden');
-    } finally {
-        btn.disabled = false;
-        btn.textContent = 'Verify Device, Location & Mark Attendance';
-    }
-}
+          if (data.success) {
+              banner.className = 'p-4 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-800';
+              banner.textContent = data.message;
+              document.getElementById('attendance-code-input').value = '';
+              loadAttendanceData();
+          } else {
+              banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
+              banner.textContent = data.message || data.error || 'Attendance rejected.';
+          }
+      } catch (e) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
+          banner.textContent = 'Network error while submitting attendance.';
+          banner.classList.remove('hidden');
+      } finally {
+          btn.disabled = false;
+          btn.textContent = 'Verify Device, Location & Mark Attendance';
+      }
+  }
 
-async function loadAttendanceData() {
-    try {
-        const res = await fetch('/attendance/api/records');
-        const data = await res.json();
+  async function loadAttendanceData() {
+      try {
+          const res = await fetch('/attendance/api/records');
+          const data = await res.json();
 
-        if (data.active_session) {
-            renderActiveSession(data.active_session);
-        }
+          if (data.active_session) {
+              renderActiveSession(data.active_session);
+          }
 
-        const tbody = document.getElementById('attendance-table-body');
-        if (!data.records || data.records.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-center text-gray-500">No attendance records yet.</td></tr>';
-            return;
-        }
+          const tbody = document.getElementById('attendance-table-body');
+          if (!data.records || data.records.length === 0) {
+              tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-center text-gray-500">No attendance records yet.</td></tr>';
+              return;
+          }
 
-        tbody.innerHTML = data.records.map(r => {
-            const distText = r.distance_meters !== null && r.distance_meters !== undefined
-                ? `${r.distance_meters} m`
-                : '-';
-            const hmacBadge = r.integrity_verified === true
-                ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">HMAC Valid</span>'
-                : r.integrity_verified === false
-                ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">TAMPERED</span>'
-                : '<span class="text-xs text-gray-400">Unsigned</span>';
+          tbody.innerHTML = data.records.map(r => {
+              const distText = r.distance_meters !== null && r.distance_meters !== undefined
+                  ? `${r.distance_meters} m`
+                  : '-';
+              const hmacBadge = r.integrity_verified === true
+                  ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">HMAC Valid</span>'
+                  : r.integrity_verified === false
+                  ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">TAMPERED</span>'
+                  : '<span class="text-xs text-gray-400">Unsigned</span>';
 
-            return `<tr>
-                <td class="px-4 py-3 font-medium">${esc(r.student_name)}</td>
-                <td class="px-4 py-3 text-xs">${esc(r.section)}</td>
-                <td class="px-4 py-3 text-xs">${esc(r.subject)}</td>
-                <td class="px-4 py-3 text-xs">${esc(r.room)}</td>
-                <td class="px-4 py-3 text-xs">${esc(r.date)} ${esc(r.marked_at)}</td>
-                <td class="px-4 py-3 text-xs font-mono">${esc(distText)}</td>
-                <td class="px-4 py-3 text-xs font-mono text-indigo-600">${esc(r.device_id)}</td>
-                <td class="px-4 py-3">${hmacBadge}</td>
-            </tr>`;
-        }).join('');
-    } catch (e) {
-        console.error(e);
-    }
-}
+              return `<tr>
+                  <td class="px-4 py-3 font-medium">${esc(r.student_name)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.section)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.subject)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.room)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.date)} ${esc(r.marked_at)}</td>
+                  <td class="px-4 py-3 text-xs font-mono">${esc(distText)}</td>
+                  <td class="px-4 py-3 text-xs font-mono text-indigo-600">${esc(r.device_id)}</td>
+                  <td class="px-4 py-3">${hmacBadge}</td>
+              </tr>`;
+          }).join('');
+      } catch (e) {
+          console.error(e);
+      }
+  }
 
-document.addEventListener('DOMContentLoaded', () => {
-    initDeviceFingerprint();
-    initTeacherGPS();
-    refreshStudentGPS();
-    loadAttendanceData();
-});
+  document.addEventListener('DOMContentLoaded', () => {
+      initDeviceFingerprint();
+      initTeacherGPS();
+      refreshStudentGPS();
+      loadAttendanceData();
+  });
 </script>
 {% endblock %}
