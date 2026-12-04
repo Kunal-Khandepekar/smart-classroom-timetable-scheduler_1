@@ -171,13 +171,24 @@ def generate_attendance_code():
 
     try:
         section_id = int(data.get('section_id', 0))
-        duration_minutes = int(data.get('duration_minutes', 5))
+        duration_minutes = int(data.get('duration_minutes', 0))
+        duration_seconds = int(data.get('duration_seconds', 0))
         radius_meters = int(data.get('radius_meters', 50))
 
         if not section_id:
             return jsonify({'success': False, 'message': 'Please select Semester, Department, and Section.'}), 400
-        if not (1 <= duration_minutes <= 60):
-            return jsonify({'success': False, 'message': 'Validity must be between 1 and 60 minutes.'}), 400
+        if duration_minutes < 0 or not (0 <= duration_seconds <= 59):
+            return jsonify({
+                'success': False,
+                'message': 'Minutes must be 0 or higher, and seconds must be between 0 and 59.'
+            }), 400
+
+        total_seconds = (duration_minutes * 60) + duration_seconds
+        if not (5 <= total_seconds <= 3600):
+            return jsonify({
+                'success': False,
+                'message': 'Validity must be between 5 seconds and 60 minutes.'
+            }), 400
         if not (5 <= radius_meters <= 500):
             return jsonify({'success': False, 'message': 'Geofence radius must be between 5 and 500 meters.'}), 400
 
@@ -236,7 +247,7 @@ def generate_attendance_code():
             otp_code = generate_secure_otp(6)
 
         now = datetime.now(timezone.utc)
-        expires_at = now + timedelta(minutes=duration_minutes)
+        expires_at = now + timedelta(seconds=total_seconds)
 
         new_session = AttendanceSession(
             entry_id=entry.id,
@@ -273,7 +284,7 @@ def generate_attendance_code():
         log_activity('info', f"Attendance OTP generated for {full_label}.")
         SecurityAuditLog.log_event(
             action='ATTENDANCE_OTP_GENERATED',
-            details=f"Generated geofenced OTP for '{full_label}', radius={radius_meters}m, valid={duration_minutes}m",
+            details=f"Generated geofenced OTP for '{full_label}', radius={radius_meters}m, valid={duration_minutes}m {duration_seconds}s",
             user=actor,
             ip_address=get_client_ip(),
             severity='INFO'
