@@ -317,32 +317,38 @@
       return String(val ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   }
 
-  // --- Deterministic Hardware + GPU Canvas Device Fingerprint ---
-  async function computeDeviceFingerprint() {
-      let canvasSig = 'no-canvas';
+  // --- Cross-Browser Hardware + WebGL GPU Device Fingerprint ---
+  function getWebGLHardwareInfo() {
       try {
           const canvas = document.createElement('canvas');
-          canvas.width = 220;
-          canvas.height = 40;
-          const ctx = canvas.getContext('2d');
-          ctx.textBaseline = 'top';
-          ctx.font = '14px Arial';
-          ctx.fillStyle = '#3D52A0';
-          ctx.fillRect(10, 5, 80, 20);
-          ctx.fillStyle = '#111827';
-          ctx.fillText('ADYPU-AntiProxy-FP-v1', 12, 8);
-          canvasSig = canvas.toDataURL();
-      } catch (e) {}
+          const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+          if (!gl) return 'no-webgl';
+          const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+          if (debugInfo) {
+              const vendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) || '';
+              const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '';
+              return `${vendor}~${renderer}`;
+          }
+          return `${gl.getParameter(gl.VENDOR) || ''}~${gl.getParameter(gl.RENDERER) || ''}`;
+      } catch (e) {
+          return 'webgl-err';
+      }
+  }
 
+  async function computeDeviceFingerprint() {
+      const sw = Math.max(screen.width || 0, screen.height || 0);
+      const sh = Math.min(screen.width || 0, screen.height || 0);
+
+      // Browser-independent hardware signals (same across Chrome, Opera, Edge & Incognito)
       const rawSignals = [
-          navigator.userAgent || '',
           navigator.platform || '',
-          navigator.language || '',
-          `${screen.width}x${screen.height}x${screen.colorDepth}`,
+          String(navigator.maxTouchPoints || 0),
+          `${sw}x${sh}x${screen.colorDepth || 0}`,
+          String(window.devicePixelRatio || 1),
           String(navigator.hardwareConcurrency || ''),
           String(navigator.deviceMemory || ''),
           Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-          canvasSig
+          getWebGLHardwareInfo()
       ].join('||');
 
       if (window.crypto && window.crypto.subtle) {
