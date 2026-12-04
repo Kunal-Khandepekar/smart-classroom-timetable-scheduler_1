@@ -203,20 +203,6 @@
     </div>
 
     <div
-      id="student-gps-box"
-      class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between"
-    >
-      <span id="student-gps-text">Detecting your GPS location...</span>
-      <button
-        type="button"
-        onclick="refreshStudentGPS()"
-        class="underline font-semibold ml-3"
-      >
-        Refresh GPS
-      </button>
-    </div>
-
-    <div
       id="device-fp-box"
       class="hidden p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-800 flex items-center justify-between"
     >
@@ -448,25 +434,20 @@
       );
   }
 
-  function refreshStudentGPS() {
-      const box = document.getElementById('student-gps-box');
-      const txt = document.getElementById('student-gps-text');
-      if (!txt) return;
-      txt.textContent = 'Requesting high-accuracy GPS...';
-      captureGPS(
-          (lat, lng, acc) => {
-              box.className = 'p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between';
-              txt.textContent = `GPS Locked: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(acc)}m)`;
-          },
-          (errMsg) => {
-              box.className = 'p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between';
-              txt.textContent = `GPS Error: ${errMsg}`;
+  function ensureStudentGPS() {
+      return new Promise((resolve, reject) => {
+          if (currentLat !== null && currentLng !== null) {
+              resolve({ lat: currentLat, lng: currentLng, acc: currentAccuracy });
+              return;
           }
-      );
+          captureGPS(
+              (lat, lng, acc) => resolve({ lat, lng, acc }),
+              (errMsg) => reject(errMsg)
+          );
+      });
   }
 
-  function initTeacherGPS() {
-      if (!document.getElementById('generate-otp-btn')) return;
+  function initSilentGPS() {
       captureGPS(
           () => {},
           () => {}
@@ -614,27 +595,30 @@
       const banner = document.getElementById('student-result-banner');
 
       if (code.length !== 6) {
-          banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
-          banner.textContent = 'Please enter the 6-character attendance code.';
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-50 border border-amber-200 text-amber-800';
+          banner.textContent = 'Please enter the 6-character attendance code shown by your teacher.';
           banner.classList.remove('hidden');
           return;
       }
 
-      if (currentLat === null || currentLng === null) {
-          banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-100 text-amber-800';
-          banner.textContent = 'Waiting for GPS location... Please allow location access and click Refresh GPS.';
+      const btn = document.getElementById('mark-attendance-btn');
+      btn.disabled = true;
+      btn.textContent = 'Verifying & Marking Attendance...';
+
+      try {
+          await ensureStudentGPS();
+      } catch (gpsErr) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-50 border border-amber-200 text-amber-800';
+          banner.textContent = 'Location access is required to verify you are in the classroom. Please turn on GPS/Location in your browser settings and try again.';
           banner.classList.remove('hidden');
-          refreshStudentGPS();
+          btn.disabled = false;
+          btn.textContent = 'Verify Device, Location & Mark Attendance';
           return;
       }
 
       if (!deviceFingerprint) {
           deviceFingerprint = await computeDeviceFingerprint();
       }
-
-      const btn = document.getElementById('mark-attendance-btn');
-      btn.disabled = true;
-      btn.textContent = 'Verifying Device, Geofence & Code...';
 
       try {
           const res = await fetch('/attendance/api/mark', {
@@ -652,17 +636,17 @@
           banner.classList.remove('hidden');
 
           if (data.success) {
-              banner.className = 'p-4 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-800';
+              banner.className = 'p-4 rounded-lg text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800';
               banner.textContent = data.message;
               document.getElementById('attendance-code-input').value = '';
               loadAttendanceData();
           } else {
-              banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
-              banner.textContent = data.message || data.error || 'Attendance rejected.';
+              banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-50 border border-amber-200 text-amber-900';
+              banner.textContent = data.message || data.error || 'Unable to mark attendance. Please check your details and try again.';
           }
       } catch (e) {
-          banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
-          banner.textContent = 'Network error while submitting attendance.';
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-50 border border-amber-200 text-amber-900';
+          banner.textContent = 'Connection issue while submitting attendance. Please check your internet and try again.';
           banner.classList.remove('hidden');
       } finally {
           btn.disabled = false;
@@ -713,8 +697,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
       initDeviceFingerprint();
-      initTeacherGPS();
-      refreshStudentGPS();
+      initSilentGPS();
       loadAttendanceData();
   });
 </script>
