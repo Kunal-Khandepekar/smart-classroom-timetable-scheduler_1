@@ -1,671 +1,715 @@
-import hashlib
-import hmac
-import math
-import secrets
-import uuid
-from datetime import datetime, timedelta, timezone
-from flask import (
-    Blueprint, render_template, request, jsonify,
-    session, current_app, g, make_response
-)
-from itsdangerous import URLSafeSerializer, BadSignature
-from sqlalchemy.orm import joinedload
-
-from extensions import db, limiter
-from models import (
-    User, StudentSection, Semester, Department, SchoolGroup, Grade,
-    TimetableEntry, AttendanceSession, AttendanceRecord, SecurityAuditLog
-)
-from security import login_required, role_required, get_client_ip
-from utils import validate_json_request, log_activity
-
-attendance_bp = Blueprint('attendance', __name__, url_prefix='/attendance')
-
-EARTH_RADIUS_METERS = 6371000.0
-MAX_ACCEPTABLE_GPS_ACCURACY = 500.0
-DEVICE_COOKIE_NAME = 'att_device_token'
-
-
-def _device_serializer() -> URLSafeSerializer:
-    return URLSafeSerializer(current_app.config['SECRET_KEY'], salt='anti-proxy-device-binding')
-
-
-def resolve_device_token() -> tuple[str, str]:
-    """
-    Reads & verifies the signed HttpOnly device cookie.
-    Returns (raw_device_uuid, signed_cookie_value).
-    """
-    raw_cookie = request.cookies.get(DEVICE_COOKIE_NAME)
-    serializer = _device_serializer()
-    if raw_cookie:
-        try:
-            device_uuid = serializer.loads(raw_cookie)
-            if isinstance(device_uuid, str) and len(device_uuid) == 32:
-                return device_uuid, raw_cookie
-        except BadSignature:
-            pass
-
-    new_uuid = uuid.uuid4().hex
-    return new_uuid, serializer.dumps(new_uuid)
-
-
-def attach_device_cookie(response, signed_token: str):
-    """Attaches a persistent HttpOnly anti-proxy device cookie to the HTTP response."""
-    response.set_cookie(
-        DEVICE_COOKIE_NAME,
-        signed_token,
-        max_age=60 * 60 * 24 * 365,  # 1 year
-        httponly=True,
-        samesite='Lax',
-        secure=current_app.config.get('SESSION_COOKIE_SECURE', False)
-    )
-    return response
-
-
-def haversine_distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Calculates great-circle distance in meters between two GPS coordinates."""
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    d_phi = math.radians(lat2 - lat1)
-    d_lambda = math.radians(lon2 - lon1)
-
-    a = (
-        math.sin(d_phi / 2.0) ** 2
-        + math.cos(phi1) * math.cos(phi2) * (math.sin(d_lambda / 2.0) ** 2)
-    )
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-    return EARTH_RADIUS_METERS * c
-
-
-def generate_secure_otp(length: int = 6) -> str:
-    """Generates a cryptographically secure uppercase alphanumeric code."""
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    return ''.join(secrets.choice(alphabet) for _ in range(length))
-
-
-def validate_coordinates(lat, lng) -> tuple[bool, float, float]:
-    try:
-        lat_f = float(lat)
-        lng_f = float(lng)
-        if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lng_f <= 180.0):
-            return False, 0.0, 0.0
-        return True, round(lat_f, 6), round(lng_f, 6)
-    except (TypeError, ValueError):
-        return False, 0.0, 0.0
-
-
-def build_structure_hierarchy(app_mode: str) -> list[dict]:
-    """Builds Semester -> Department -> Section (or Group -> Grade -> Section) tree."""
-    if app_mode == 'school':
-        groups = SchoolGroup.query.options(
-            joinedload(SchoolGroup.grades).joinedload(Grade.sections)
-        ).order_by(SchoolGroup.name).all()
-        return [
-            {
-                'id': grp.id,
-                'name': grp.name,
-                'children': [
-                    {
-                        'id': grd.id,
-                        'name': grd.name,
-                        'sections': [
-                            {'id': sec.id, 'name': sec.name}
-                            for sec in sorted(grd.sections, key=lambda s: s.name)
-                        ]
-                    }
-                    for grd in sorted(grp.grades, key=lambda item: item.name)
-                ]
-            }
-            for grp in groups
-        ]
-
-    semesters = Semester.query.options(
-        joinedload(Semester.departments).joinedload(Department.sections)
-    ).order_by(Semester.name).all()
-    return [
-        {
-            'id': sem.id,
-            'name': sem.name,
-            'children': [
-                {
-                    'id': dept.id,
-                    'name': dept.name,
-                    'sections': [
-                        {'id': sec.id, 'name': sec.name}
-                        for sec in sorted(dept.sections, key=lambda s: s.name)
-                    ]
-                }
-                for dept in sorted(sem.departments, key=lambda d: d.name)
-            ]
-        }
-        for sem in semesters
-    ]
-
-
-@attendance_bp.route('/')
-@role_required('admin', 'teacher', 'student')
-def attendance_page():
-    """Renders role-specific Smart Attendance page and binds device cookie."""
-    role = session.get('role')
-    app_mode = getattr(g, 'app_mode', 'college')
-    hierarchy_data = build_structure_hierarchy(app_mode) if role in ('admin', 'teacher') else []
-
-    _, signed_token = resolve_device_token()
-    resp = make_response(render_template(
-        'attendance.html',
-        role=role,
-        app_mode=app_mode,
-        hierarchy_data=hierarchy_data
-    ))
-    return attach_device_cookie(resp, signed_token)
-
-
-@attendance_bp.route('/api/generate-code', methods=['POST'])
-@role_required('admin', 'teacher')
-def generate_attendance_code():
-    """Admin or Teacher generates a time-bound, geofenced OTP for a selected Section."""
-    actor = User.query.get(session['user_id'])
-    data, error_response, status_code = validate_json_request()
-    if error_response:
-        return error_response, status_code
-
-    try:
-        section_id = int(data.get('section_id', 0))
-        duration_minutes = int(data.get('duration_minutes', 0))
-        duration_seconds = int(data.get('duration_seconds', 0))
-        radius_meters = int(data.get('radius_meters', 50))
-
-        if not section_id:
-            return jsonify({'success': False, 'message': 'Please select Semester, Department, and Section.'}), 400
-        if duration_minutes < 0 or not (0 <= duration_seconds <= 59):
-            return jsonify({
-                'success': False,
-                'message': 'Minutes must be 0 or higher, and seconds must be between 0 and 59.'
-            }), 400
-
-        total_seconds = (duration_minutes * 60) + duration_seconds
-        if not (5 <= total_seconds <= 3600):
-            return jsonify({
-                'success': False,
-                'message': 'Validity must be between 5 seconds and 60 minutes.'
-            }), 400
-        if not (5 <= radius_meters <= 500):
-            return jsonify({'success': False, 'message': 'Geofence radius must be between 5 and 500 meters.'}), 400
-
-        section = StudentSection.query.options(
-            joinedload(StudentSection.department).joinedload(Department.semester),
-            joinedload(StudentSection.grade).joinedload(Grade.group)
-        ).get(section_id)
-        if not section:
-            return jsonify({'success': False, 'message': 'Selected section not found.'}), 404
-
-        entry_query = TimetableEntry.query.options(
-            joinedload(TimetableEntry.classroom),
-            joinedload(TimetableEntry.subject),
-            joinedload(TimetableEntry.course),
-            joinedload(TimetableEntry.section)
-        ).filter_by(section_id=section.id)
-
-        if actor.role == 'teacher' and actor.teacher:
-            entry_query = entry_query.filter_by(teacher_id=actor.teacher.id)
-
-        today_name = datetime.now().strftime('%A')
-        entry = entry_query.filter_by(day=today_name).order_by(TimetableEntry.period.asc()).first()
-        if not entry:
-            entry = entry_query.order_by(TimetableEntry.id.asc()).first()
-
-        if not entry:
-            msg = (
-                'You have no scheduled classes for this section.'
-                if actor.role == 'teacher'
-                else 'No timetable classes scheduled for this section yet. Generate a timetable first.'
-            )
-            return jsonify({'success': False, 'message': msg}), 400
-
-        if entry.classroom and entry.classroom.latitude is not None and entry.classroom.longitude is not None:
-            center_lat = round(entry.classroom.latitude, 6)
-            center_lng = round(entry.classroom.longitude, 6)
-        else:
-            valid_gps, center_lat, center_lng = validate_coordinates(data.get('latitude'), data.get('longitude'))
-            if not valid_gps:
-                return jsonify({
-                    'success': False,
-                    'message': 'Location access is required to anchor the classroom geofence.'
-                }), 400
-
-        section_entry_ids = [
-            e_id for (e_id,) in db.session.query(TimetableEntry.id).filter_by(section_id=section.id).all()
-        ]
-        if section_entry_ids:
-            AttendanceSession.query.filter(
-                AttendanceSession.entry_id.in_(section_entry_ids),
-                AttendanceSession.is_active.is_(True)
-            ).update({'is_active': False}, synchronize_session=False)
-
-        otp_code = generate_secure_otp(6)
-        while AttendanceSession.query.filter_by(otp_code=otp_code, is_active=True).first():
-            otp_code = generate_secure_otp(6)
-
-        now = datetime.now(timezone.utc)
-        expires_at = now + timedelta(seconds=total_seconds)
-
-        new_session = AttendanceSession(
-            entry_id=entry.id,
-            created_by=actor.id,
-            otp_code=otp_code,
-            latitude=center_lat,
-            longitude=center_lng,
-            radius_meters=radius_meters,
-            created_at=now,
-            expires_at=expires_at,
-            is_active=True
-        )
-        db.session.add(new_session)
-        db.session.commit()
-
-        sem_label = (
-            section.department.semester.name if section.department and section.department.semester
-            else section.grade.group.name if section.grade and section.grade.group
-            else ""
-        )
-        dept_label = (
-            section.department.name if section.department
-            else section.grade.name if section.grade
-            else ""
-        )
-        subj_label = (
-            entry.subject.name if entry.subject
-            else entry.course.name if entry.course
-            else "Class"
-        )
-        room_label = entry.classroom.room_id if entry.classroom else "N/A"
-        full_label = f"{sem_label} • {dept_label} • {section.name} ({subj_label} - Room {room_label})".strip(" •")
-
-        log_activity('info', f"Attendance OTP generated for {full_label}.")
-        SecurityAuditLog.log_event(
-            action='ATTENDANCE_OTP_GENERATED',
-            details=f"Generated geofenced OTP for '{full_label}', radius={radius_meters}m, valid={duration_minutes}m {duration_seconds}s",
-            user=actor,
-            ip_address=get_client_ip(),
-            severity='INFO'
-        )
-
-        return jsonify({
-            'success': True,
-            'session_id': new_session.id,
-            'otp_code': otp_code,
-            'expires_at': expires_at.isoformat(),
-            'radius_meters': radius_meters,
-            'latitude': center_lat,
-            'longitude': center_lng,
-            'class_label': full_label
-        })
-
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error generating attendance code: {e}")
-        return jsonify({'success': False, 'message': 'Failed to generate attendance code.'}), 500
-
-
-@attendance_bp.route('/api/close-session/<int:session_id>', methods=['POST'])
-@role_required('admin', 'teacher')
-def close_attendance_session(session_id):
-    """Manually closes an active attendance session."""
-    actor = User.query.get(session['user_id'])
-    att_session = AttendanceSession.query.get_or_404(session_id)
-
-    if actor.role == 'teacher' and att_session.created_by != actor.id:
-        return jsonify({'success': False, 'message': 'Access denied.'}), 403
-
-    att_session.is_active = False
-    db.session.commit()
-
-    SecurityAuditLog.log_event(
-        action='ATTENDANCE_SESSION_CLOSED',
-        details=f"Closed attendance session #{att_session.id}",
-        user=actor,
-        ip_address=get_client_ip(),
-        severity='INFO'
-    )
-    return jsonify({'success': True, 'message': 'Attendance session closed.'})
-
-
-@attendance_bp.route('/api/mark', methods=['POST'])
-@role_required('student')
-@limiter.limit("15 per minute")
-def mark_student_attendance():
-    """
-    Student submits OTP + live GPS + Device Fingerprint.
-    Enforces: OTP validity, Section enrollment, Geofence radius, AND 1-Device = 1-Student binding.
-    """
-    actor = User.query.get(session['user_id'])
-    student = actor.student if actor else None
-    client_ip = get_client_ip()
-    secret_key = current_app.config['INTEGRITY_SECRET']
-
-    if not student:
-        return jsonify({'success': False, 'message': 'Student profile not found.'}), 404
-
-    data, error_response, status_code = validate_json_request()
-    if error_response:
-        return error_response, status_code
-
-    submitted_code = (data.get('code') or '').strip().upper()
-    if not submitted_code or len(submitted_code) != 6:
-        return jsonify({'success': False, 'message': 'Enter a valid 6-character attendance code.'}), 400
-
-    # --- 1. Validate & Hash Device Identifiers (HttpOnly Cookie + Hardware Fingerprint) ---
-    raw_hw_fp = (data.get('device_fingerprint') or '').strip()
-    if len(raw_hw_fp) < 16:
-        return jsonify({'success': False, 'message': 'Device verification failed. Refresh the page and try again.'}), 400
-
-    raw_device_uuid, signed_cookie_token = resolve_device_token()
-    device_cookie_hash = hmac.new(
-        secret_key.encode('utf-8'),
-        raw_device_uuid.encode('utf-8'),
-        hashlib.sha256
-    ).hexdigest()
-
-    hw_fp_hash = hmac.new(
-        secret_key.encode('utf-8'),
-        raw_hw_fp.encode('utf-8'),
-        hashlib.sha256
-    ).hexdigest()
-
-    def json_with_device_cookie(payload: dict, code: int = 200):
-        resp = make_response(jsonify(payload), code)
-        return attach_device_cookie(resp, signed_cookie_token)
-
-    # --- 2. Validate GPS & Accuracy ---
-    valid_gps, stu_lat, stu_lng = validate_coordinates(data.get('latitude'), data.get('longitude'))
-    if not valid_gps:
-        return json_with_device_cookie(
-            {'success': False, 'message': 'Valid GPS coordinates are required. Enable location permission.'},
-            400
-        )
-
-    try:
-        accuracy = float(data.get('accuracy', 0))
-        if accuracy > MAX_ACCEPTABLE_GPS_ACCURACY:
-            SecurityAuditLog.log_event(
-                action='LOW_GPS_ACCURACY_REJECTED',
-                details=f"Student '{actor.username}' rejected due to low GPS accuracy ({round(accuracy, 1)}m)",
-                user=actor,
-                ip_address=client_ip,
-                severity='WARNING'
-            )
-            return json_with_device_cookie({
-                'success': False,
-                'message': f'GPS signal too weak/inaccurate ({int(accuracy)}m). Move near a window or enable High Accuracy GPS.'
-            }, 400)
-    except (TypeError, ValueError):
-        pass
-
-    # --- 3. Match Active OTP Session ---
-    active_sessions = AttendanceSession.query.options(
-        joinedload(AttendanceSession.entry).joinedload(TimetableEntry.subject),
-        joinedload(AttendanceSession.entry).joinedload(TimetableEntry.course),
-        joinedload(AttendanceSession.entry).joinedload(TimetableEntry.classroom)
-    ).filter_by(is_active=True).all()
-
-    matched_session = None
-    for s in active_sessions:
-        if hmac.compare_digest(s.otp_code, submitted_code):
-            matched_session = s
-            break
-
-    if not matched_session:
-        SecurityAuditLog.log_event(
-            action='INVALID_ATTENDANCE_OTP',
-            details=f"Student '{actor.username}' submitted invalid/inactive OTP '{submitted_code}'",
-            user=actor,
-            ip_address=client_ip,
-            severity='WARNING'
-        )
-        return json_with_device_cookie({'success': False, 'message': 'Invalid or inactive attendance code.'}, 400)
-
-    if matched_session.is_expired():
-        matched_session.is_active = False
-        db.session.commit()
-        return json_with_device_cookie({'success': False, 'message': 'This attendance code has expired.'}, 400)
-
-    # --- 4. Verify Student Belongs to Class Section ---
-    entry = matched_session.entry
-    if not student.section_id or student.section_id != entry.section_id:
-        SecurityAuditLog.log_event(
-            action='PROXY_SECTION_MISMATCH',
-            details=f"Student '{actor.username}' (Section {student.section_id}) tried marking attendance for Section {entry.section_id}",
-            user=actor,
-            ip_address=client_ip,
-            severity='WARNING'
-        )
-        return json_with_device_cookie(
-            {'success': False, 'message': 'Access denied: you are not enrolled in this section/batch.'},
-            403
-        )
-
-    # --- 5. Prevent Duplicate Submission by Same Student ---
-    existing_record = AttendanceRecord.query.filter_by(
-        session_id=matched_session.id,
-        student_id=student.id
-    ).first()
-    if existing_record:
-        return json_with_device_cookie(
-            {'success': False, 'message': 'Your attendance is already marked for this session.'},
-            409
-        )
-
-    # --- 6. ANTI-PROXY DEVICE BINDING CHECK (1 Device = 1 Student per Session) ---
-    # Layer A: Check if the same HttpOnly Device Cookie was already used by another student
-    cookie_collision = AttendanceRecord.query.options(
-        joinedload(AttendanceRecord.student)
-    ).filter(
-        AttendanceRecord.session_id == matched_session.id,
-        AttendanceRecord.device_hash == device_cookie_hash,
-        AttendanceRecord.student_id != student.id
-    ).first()
-
-    if cookie_collision:
-        orig_name = cookie_collision.student.full_name if cookie_collision.student else f"Student #{cookie_collision.student_id}"
-        SecurityAuditLog.log_event(
-            action='PROXY_DEVICE_COOKIE_REUSE',
-            details=(
-                f"Anti-Proxy Blocked: '{actor.username}' attempted attendance using device already bound to "
-                f"'{orig_name}' in Session #{matched_session.id}"
-            ),
-            user=actor,
-            ip_address=client_ip,
-            severity='CRITICAL'
-        )
-        return json_with_device_cookie({
-            'success': False,
-            'message': (
-                f'Proxy attempt blocked! This device has already been used by another student '
-                f'({orig_name}) for this session. Only 1 student per device is permitted.'
-            )
-        }, 403)
-
-    # Layer B: Check if the same Hardware/Canvas Fingerprint was used (blocks Incognito / 2nd browser)
-    hw_collision = AttendanceRecord.query.options(
-        joinedload(AttendanceRecord.student)
-    ).filter(
-        AttendanceRecord.session_id == matched_session.id,
-        AttendanceRecord.hw_fingerprint_hash == hw_fp_hash,
-        AttendanceRecord.student_id != student.id
-    ).first()
-
-    if hw_collision:
-        orig_name = hw_collision.student.full_name if hw_collision.student else f"Student #{hw_collision.student_id}"
-        SecurityAuditLog.log_event(
-            action='PROXY_INCOGNITO_FINGERPRINT_REUSE',
-            details=(
-                f"Anti-Proxy Incognito/Multi-Browser Blocked: '{actor.username}' matched hardware fingerprint "
-                f"of '{orig_name}' in Session #{matched_session.id}"
-            ),
-            user=actor,
-            ip_address=client_ip,
-            severity='CRITICAL'
-        )
-        return json_with_device_cookie({
-            'success': False,
-            'message': (
-                f'Proxy attempt blocked! Hardware fingerprint matches a device already used by '
-                f'{orig_name} in this session (Incognito / multi-browser proxy prevented).'
-            )
-        }, 403)
-
-    # --- 7. Geofence Radius Check (Haversine Formula) ---
-    distance = round(
-        haversine_distance_meters(
-            matched_session.latitude,
-            matched_session.longitude,
-            stu_lat,
-            stu_lng
-        ),
-        2
-    )
-
-    if distance > matched_session.radius_meters:
-        SecurityAuditLog.log_event(
-            action='GEOFENCE_VIOLATION',
-            details=(
-                f"Blocked out-of-range attendance for '{actor.username}': "
-                f"distance={distance}m > allowed={matched_session.radius_meters}m "
-                f"(Session #{matched_session.id})"
-            ),
-            user=actor,
-            ip_address=client_ip,
-            severity='WARNING'
-        )
-        return json_with_device_cookie({
-            'success': False,
-            'message': (
-                f'Outside classroom geofence! You are {distance}m away from the classroom '
-                f'(maximum allowed radius: {matched_session.radius_meters}m).'
-            ),
-            'distance_meters': distance,
-            'allowed_radius': matched_session.radius_meters
-        }, 403)
-
-    # --- 8. Save & Cryptographically Sign AttendanceRecord ---
-    today = datetime.now(timezone.utc).date()
-    record = AttendanceRecord(
-        session_id=matched_session.id,
-        student_id=student.id,
-        entry_id=entry.id,
-        date=today,
-        status='Present',
-        student_lat=stu_lat,
-        student_lng=stu_lng,
-        distance_meters=distance,
-        ip_address=client_ip,
-        device_hash=device_cookie_hash,
-        hw_fingerprint_hash=hw_fp_hash
-    )
-    record.sign(secret_key)
-
-    db.session.add(record)
-    db.session.commit()
-
-    subject_name = entry.subject.name if entry.subject else entry.course.name if entry.course else "Class"
-    SecurityAuditLog.log_event(
-        action='ATTENDANCE_MARKED',
-        details=(
-            f"Student '{actor.username}' marked Present for '{subject_name}' "
-            f"(Device {device_cookie_hash[:10]}..., HMAC signed)"
-        ),
-        user=actor,
-        ip_address=client_ip,
-        severity='INFO'
-    )
-
-    return json_with_device_cookie({
-        'success': True,
-        'message': f'Attendance marked successfully for {subject_name}!',
-        'distance_meters': distance,
-        'subject': subject_name
-    })
-
-
-@attendance_bp.route('/api/records', methods=['GET'])
-@login_required
-def get_attendance_records():
-    """Returns active session + device-bound, HMAC-signed attendance logs."""
-    role = session.get('role')
-    actor = User.query.get(session['user_id'])
-    secret_key = current_app.config['INTEGRITY_SECRET']
-
-    records_query = AttendanceRecord.query.options(
-        joinedload(AttendanceRecord.student),
-        joinedload(AttendanceRecord.entry).joinedload(TimetableEntry.subject),
-        joinedload(AttendanceRecord.entry).joinedload(TimetableEntry.course),
-        joinedload(AttendanceRecord.entry).joinedload(TimetableEntry.section),
-        joinedload(AttendanceRecord.entry).joinedload(TimetableEntry.classroom)
-    ).order_by(AttendanceRecord.id.desc())
-
-    active_session_data = None
-
-    if role == 'student':
-        student = actor.student if actor else None
-        if not student:
-            return jsonify({'records': []})
-        records_query = records_query.filter_by(student_id=student.id)
-    else:
-        if role == 'teacher' and actor and actor.teacher:
-            records_query = records_query.join(TimetableEntry).filter(
-                TimetableEntry.teacher_id == actor.teacher.id
-            )
-
-        active_sess = AttendanceSession.query.filter_by(
-            created_by=actor.id,
-            is_active=True
-        ).order_by(AttendanceSession.id.desc()).first()
-
-        if active_sess and not active_sess.is_expired():
-            entry = active_sess.entry
-            class_label = (
-                entry.subject.name if entry and entry.subject
-                else entry.course.name if entry and entry.course
-                else "Class"
-            )
-            sec_label = entry.section.name if entry and entry.section else ""
-            active_session_data = {
-                'session_id': active_sess.id,
-                'otp_code': active_sess.otp_code,
-                'expires_at': active_sess.expires_at.isoformat(),
-                'radius_meters': active_sess.radius_meters,
-                'latitude': active_sess.latitude,
-                'longitude': active_sess.longitude,
-                'class_label': f"{class_label} ({sec_label})"
-            }
-
-    records = records_query.limit(50).all()
-    output = []
-    for r in records:
-        subject_name = (
-            r.entry.subject.name if r.entry and r.entry.subject
-            else r.entry.course.name if r.entry and r.entry.course
-            else "N/A"
-        )
-        section_name = r.entry.section.name if r.entry and r.entry.section else "N/A"
-        room_name = r.entry.classroom.room_id if r.entry and r.entry.classroom else "N/A"
-        is_verified = r.verify_integrity(secret_key) if r.integrity_hmac else None
-
-        output.append({
-            'id': r.id,
-            'student_name': r.student.full_name if r.student else 'Unknown',
-            'section': section_name,
-            'subject': subject_name,
-            'room': room_name,
-            'date': r.date.isoformat() if r.date else '',
-            'marked_at': r.marked_at.strftime('%H:%M:%S UTC') if r.marked_at else '',
-            'status': r.status,
-            'distance_meters': r.distance_meters,
-            'device_id': f"{r.device_hash[:10]}..." if r.device_hash else 'N/A',
-            'integrity_verified': is_verified
-        })
-
-    return jsonify({
-        'active_session': active_session_data,
-        'records': output
-    })
+{% extends "base.html" %} {% block title %}Smart Geofenced Attendance{% endblock
+%} {% block header %}
+<div>
+  <h2 class="text-xl font-bold text-gray-800">Geofenced Smart Attendance</h2>
+</div>
+{% endblock %} {% block content %}
+<div class="space-y-6">
+  {% if role in ['admin', 'teacher'] %} {% set level1_label = 'School Group' if
+  app_mode == 'school' else 'Semester' %} {% set level2_label = 'Grade' if
+  app_mode == 'school' else 'Department' %}
+
+  <!-- ADMIN / TEACHER: GENERATE ATTENDANCE CODE -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="glass-card p-6 space-y-4">
+      <h3 class="text-lg font-bold text-gray-800">
+        1. Generate Classroom Attendance Code
+      </h3>
+      <p class="text-xs text-gray-500">
+        Select Semester, Department, and Section to anchor the classroom GPS
+        center and generate a time-bound code.
+      </p>
+
+      <!-- CASCADING DROPDOWNS: SEMESTER -> DEPARTMENT -> SECTION -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label
+            for="semester-select"
+            class="block text-xs font-semibold text-gray-700 mb-1"
+          >
+            {{ level1_label }}
+          </label>
+          <select
+            id="semester-select"
+            onchange="onSemesterChange()"
+            class="input-base w-full px-3 py-2.5 rounded-lg text-sm"
+          >
+            <option value="">Select {{ level1_label }}</option>
+            {% for item in hierarchy_data %}
+            <option value="{{ item.id }}">{{ item.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label
+            for="department-select"
+            class="block text-xs font-semibold text-gray-700 mb-1"
+          >
+            {{ level2_label }}
+          </label>
+          <select
+            id="department-select"
+            onchange="onDepartmentChange()"
+            disabled
+            class="input-base w-full px-3 py-2.5 rounded-lg text-sm disabled:opacity-60"
+          >
+            <option value="">Select {{ level2_label }}</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            for="section-select"
+            class="block text-xs font-semibold text-gray-700 mb-1"
+          >
+            Section
+          </label>
+          <select
+            id="section-select"
+            disabled
+            class="input-base w-full px-3 py-2.5 rounded-lg text-sm disabled:opacity-60"
+          >
+            <option value="">Select Section</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label
+            for="radius-input"
+            class="block text-sm font-medium text-gray-700 mb-1"
+            >Allowed Radius (meters)</label
+          >
+          <input
+            id="radius-input"
+            type="number"
+            value="50"
+            min="5"
+            max="500"
+            class="input-base w-full px-3 py-2 rounded-lg"
+          />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1"
+            >Code Validity (Minutes &amp; Seconds)</label
+          >
+          <div class="grid grid-cols-2 gap-2">
+            <div class="relative">
+              <input
+                id="duration-minutes-input"
+                type="number"
+                value="5"
+                min="0"
+                max="60"
+                placeholder="Min"
+                aria-label="Validity Minutes"
+                class="input-base w-full px-3 py-2 pr-10 rounded-lg"
+              />
+              <span
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none"
+                >min</span
+              >
+            </div>
+            <div class="relative">
+              <input
+                id="duration-seconds-input"
+                type="number"
+                value="0"
+                min="0"
+                max="59"
+                placeholder="Sec"
+                aria-label="Validity Seconds"
+                class="input-base w-full px-3 py-2 pr-10 rounded-lg"
+              />
+              <span
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none"
+                >sec</span
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button
+        id="generate-otp-btn"
+        onclick="generateAttendanceCode()"
+        class="btn-primary w-full py-3 rounded-lg font-semibold shadow hover:opacity-95"
+      >
+        Generate Geofenced Attendance Code
+      </button>
+    </div>
+
+    <!-- ACTIVE OTP DISPLAY CARD -->
+    <div class="glass-card p-6 flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between">
+          <h3 class="text-lg font-bold text-gray-800">
+            2. Active Session Code
+          </h3>
+          <span
+            id="session-badge"
+            class="px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600"
+          >
+            Inactive
+          </span>
+        </div>
+        <p id="active-class-label" class="text-xs text-gray-500 mt-1">
+          No active attendance session
+        </p>
+
+        <div
+          class="my-6 p-6 rounded-xl bg-indigo-50 border-2 border-dashed border-indigo-300 text-center"
+        >
+          <div
+            class="text-xs uppercase tracking-widest text-indigo-500 font-semibold"
+          >
+            Share With Students In Class
+          </div>
+          <div
+            id="otp-display"
+            class="mt-2 text-5xl font-extrabold tracking-[0.25em] text-indigo-700 font-mono"
+          >
+            ------
+          </div>
+          <div id="otp-timer" class="mt-2 text-sm font-medium text-gray-600">
+            Generate a code to start timer
+          </div>
+        </div>
+
+        <div id="geofence-meta" class="text-xs text-gray-500 space-y-1"></div>
+      </div>
+
+      <button
+        id="close-session-btn"
+        onclick="closeActiveSession()"
+        class="hidden w-full py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold"
+      >
+        Close Session Early
+      </button>
+    </div>
+  </div>
+  {% endif %} {% if role == 'student' %}
+  <!-- STUDENT: MARK ATTENDANCE WITH GPS + OTP + DEVICE BINDING -->
+  <div class="max-w-xl mx-auto glass-card p-6 space-y-5">
+    <div>
+      <h3 class="text-lg font-bold text-gray-800">Mark Classroom Attendance</h3>
+      <p class="text-xs text-gray-500 mt-1">
+        Enter the 6-character code shown by your teacher. Only
+        <strong>1 student per device</strong> is allowed inside the classroom
+        radius.
+      </p>
+    </div>
+
+    <div
+      id="student-gps-box"
+      class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between"
+    >
+      <span id="student-gps-text">Detecting your GPS location...</span>
+      <button
+        type="button"
+        onclick="refreshStudentGPS()"
+        class="underline font-semibold ml-3"
+      >
+        Refresh GPS
+      </button>
+    </div>
+
+    <div
+      id="device-fp-box"
+      class="hidden p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-800 flex items-center justify-between"
+    >
+      <span id="device-fp-text"
+        >Generating cryptographic device fingerprint...</span
+      >
+      <span class="px-2 py-0.5 rounded bg-indigo-100 font-semibold"
+        >1 Device = 1 Student</span
+      >
+    </div>
+
+    <div>
+      <label
+        for="attendance-code-input"
+        class="block text-sm font-semibold text-gray-700 mb-1"
+      >
+        Attendance Code
+      </label>
+      <input
+        id="attendance-code-input"
+        type="text"
+        maxlength="6"
+        placeholder="e.g. A7K9P2"
+        class="input-base w-full px-4 py-3 rounded-lg text-center text-2xl font-mono font-bold tracking-[0.3em] uppercase"
+      />
+    </div>
+
+    <div
+      id="student-result-banner"
+      class="hidden p-4 rounded-lg text-sm font-medium"
+    ></div>
+
+    <button
+      id="mark-attendance-btn"
+      onclick="submitStudentAttendance()"
+      class="btn-primary w-full py-3 rounded-lg font-semibold shadow"
+    >
+      Verify Device, Location &amp; Mark Attendance
+    </button>
+  </div>
+  {% endif %}
+
+  <!-- TAMPER-EVIDENT ATTENDANCE RECORDS TABLE -->
+  <div class="glass-card overflow-hidden">
+    <div
+      class="px-6 py-4 border-b border-gray-200 flex items-center justify-between"
+    >
+      <div>
+        <h3 class="font-bold text-gray-800">Verified Attendance Log</h3>
+        <p class="text-xs text-gray-500">
+          Every record is geofence-checked, device-bound, and signed with
+          HMAC-SHA256
+        </p>
+      </div>
+      <button
+        onclick="loadAttendanceData()"
+        class="text-xs font-semibold text-indigo-600 hover:underline"
+      >
+        Refresh
+      </button>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead>
+          <tr>
+            <th class="px-4 py-3">Student</th>
+            <th class="px-4 py-3">Batch / Section</th>
+            <th class="px-4 py-3">Subject / Course</th>
+            <th class="px-4 py-3">Room</th>
+            <th class="px-4 py-3">Date &amp; Time</th>
+            <th class="px-4 py-3">Distance</th>
+            <th class="px-4 py-3">Bound Device</th>
+            <th class="px-4 py-3">Integrity</th>
+          </tr>
+        </thead>
+        <tbody id="attendance-table-body">
+          <tr>
+            <td colspan="8" class="px-4 py-6 text-center text-gray-500">
+              Loading attendance records...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  const STRUCTURE_DATA = {{ hierarchy_data | tojson }};
+  let currentLat = null;
+  let currentLng = null;
+  let currentAccuracy = null;
+  let deviceFingerprint = null;
+  let activeSessionId = null;
+  let countdownInterval = null;
+
+  function esc(val) {
+      return String(val ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // --- Deterministic Hardware + GPU Canvas Device Fingerprint ---
+  async function computeDeviceFingerprint() {
+      let canvasSig = 'no-canvas';
+      try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 220;
+          canvas.height = 40;
+          const ctx = canvas.getContext('2d');
+          ctx.textBaseline = 'top';
+          ctx.font = '14px Arial';
+          ctx.fillStyle = '#3D52A0';
+          ctx.fillRect(10, 5, 80, 20);
+          ctx.fillStyle = '#111827';
+          ctx.fillText('ADYPU-AntiProxy-FP-v1', 12, 8);
+          canvasSig = canvas.toDataURL();
+      } catch (e) {}
+
+      const rawSignals = [
+          navigator.userAgent || '',
+          navigator.platform || '',
+          navigator.language || '',
+          `${screen.width}x${screen.height}x${screen.colorDepth}`,
+          String(navigator.hardwareConcurrency || ''),
+          String(navigator.deviceMemory || ''),
+          Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          canvasSig
+      ].join('||');
+
+      if (window.crypto && window.crypto.subtle) {
+          const encoder = new TextEncoder();
+          const hashBuffer = await window.crypto.subtle.digest('SHA-256', encoder.encode(rawSignals));
+          const hashArray = Array.from(new Uint8Array(hashBuffer));
+          return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+
+      // Fallback deterministic 64-char hex digest
+      let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+      for (let i = 0; i < rawSignals.length; i++) {
+          const ch = rawSignals.charCodeAt(i);
+          h1 = Math.imul(h1 ^ ch, 2654435761);
+          h2 = Math.imul(h2 ^ ch, 1597334677);
+      }
+      return (Math.abs(h1).toString(16).padStart(8, '0') + Math.abs(h2).toString(16).padStart(8, '0')).repeat(4);
+  }
+
+  async function initDeviceFingerprint() {
+      deviceFingerprint = await computeDeviceFingerprint();
+      const fpText = document.getElementById('device-fp-text');
+      if (fpText) {
+          fpText.textContent = `Hardware Fingerprint Locked: ${deviceFingerprint.slice(0, 14)}...`;
+      }
+  }
+
+  function onSemesterChange() {
+      const semSelect = document.getElementById('semester-select');
+      const deptSelect = document.getElementById('department-select');
+      const secSelect = document.getElementById('section-select');
+      if (!semSelect || !deptSelect || !secSelect) return;
+
+      const semId = parseInt(semSelect.value, 10);
+      deptSelect.innerHTML = '<option value="">Select Department</option>';
+      secSelect.innerHTML = '<option value="">Select Section</option>';
+      secSelect.disabled = true;
+
+      const semObj = STRUCTURE_DATA.find(item => item.id === semId);
+      if (!semObj || !semObj.children || semObj.children.length === 0) {
+          deptSelect.disabled = true;
+          return;
+      }
+
+      semObj.children.forEach(dept => {
+          const opt = document.createElement('option');
+          opt.value = dept.id;
+          opt.textContent = dept.name;
+          deptSelect.appendChild(opt);
+      });
+      deptSelect.disabled = false;
+  }
+
+  function onDepartmentChange() {
+      const semSelect = document.getElementById('semester-select');
+      const deptSelect = document.getElementById('department-select');
+      const secSelect = document.getElementById('section-select');
+      if (!semSelect || !deptSelect || !secSelect) return;
+
+      const semId = parseInt(semSelect.value, 10);
+      const deptId = parseInt(deptSelect.value, 10);
+      secSelect.innerHTML = '<option value="">Select Section</option>';
+
+      const semObj = STRUCTURE_DATA.find(item => item.id === semId);
+      const deptObj = semObj && semObj.children ? semObj.children.find(d => d.id === deptId) : null;
+
+      if (!deptObj || !deptObj.sections || deptObj.sections.length === 0) {
+          secSelect.disabled = true;
+          return;
+      }
+
+      deptObj.sections.forEach(sec => {
+          const opt = document.createElement('option');
+          opt.value = sec.id;
+          opt.textContent = sec.name;
+          secSelect.appendChild(opt);
+      });
+      secSelect.disabled = false;
+  }
+
+  function captureGPS(onSuccess, onError) {
+      if (!navigator.geolocation) {
+          onError('Geolocation is not supported by this browser.');
+          return;
+      }
+      navigator.geolocation.getCurrentPosition(
+          (pos) => {
+              currentLat = pos.coords.latitude;
+              currentLng = pos.coords.longitude;
+              currentAccuracy = pos.coords.accuracy;
+              onSuccess(currentLat, currentLng, currentAccuracy);
+          },
+          (err) => {
+              onError(err.message || 'Location permission denied.');
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+  }
+
+  function refreshStudentGPS() {
+      const box = document.getElementById('student-gps-box');
+      const txt = document.getElementById('student-gps-text');
+      if (!txt) return;
+      txt.textContent = 'Requesting high-accuracy GPS...';
+      captureGPS(
+          (lat, lng, acc) => {
+              box.className = 'p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between';
+              txt.textContent = `GPS Locked: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(acc)}m)`;
+          },
+          (errMsg) => {
+              box.className = 'p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between';
+              txt.textContent = `GPS Error: ${errMsg}`;
+          }
+      );
+  }
+
+  function initTeacherGPS() {
+      if (!document.getElementById('generate-otp-btn')) return;
+      captureGPS(
+          () => {},
+          () => {}
+      );
+  }
+
+  function startCountdown(expiresAtIso) {
+      if (countdownInterval) clearInterval(countdownInterval);
+      const expiresTime = new Date(expiresAtIso).getTime();
+
+      const updateTimer = () => {
+          const diff = Math.max(0, Math.floor((expiresTime - Date.now()) / 1000));
+          const mins = String(Math.floor(diff / 60)).padStart(2, '0');
+          const secs = String(diff % 60).padStart(2, '0');
+          const timerEl = document.getElementById('otp-timer');
+          if (timerEl) {
+              timerEl.textContent = diff > 0 ? `Expires in ${mins}:${secs}` : 'Session Expired';
+          }
+          if (diff <= 0) {
+              clearInterval(countdownInterval);
+              countdownInterval = null;
+              const badge = document.getElementById('session-badge');
+              if (badge) {
+                  badge.textContent = 'Expired';
+                  badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700';
+              }
+          }
+      };
+
+      updateTimer();
+      countdownInterval = setInterval(updateTimer, 1000);
+  }
+
+  function renderActiveSession(sess) {
+      const otpEl = document.getElementById('otp-display');
+      if (!otpEl) return;
+
+      if (!sess) {
+          if (countdownInterval) {
+              clearInterval(countdownInterval);
+              countdownInterval = null;
+          }
+          activeSessionId = null;
+          otpEl.textContent = '------';
+          const badge = document.getElementById('session-badge');
+          badge.textContent = 'Inactive';
+          badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600';
+          document.getElementById('active-class-label').textContent = 'No active attendance session';
+          document.getElementById('otp-timer').textContent = 'Generate a code to start timer';
+          document.getElementById('geofence-meta').innerHTML = '';
+          document.getElementById('close-session-btn').classList.add('hidden');
+          return;
+      }
+
+      activeSessionId = sess.session_id;
+      otpEl.textContent = sess.otp_code;
+      const badge = document.getElementById('session-badge');
+      badge.textContent = 'LIVE';
+      badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700';
+      document.getElementById('active-class-label').textContent = sess.class_label;
+      document.getElementById('geofence-meta').innerHTML =
+          `<div><strong>Geofence Center:</strong> ${sess.latitude.toFixed(5)}, ${sess.longitude.toFixed(5)}</div>` +
+          `<div><strong>Allowed Radius:</strong> ${sess.radius_meters} meters</div>`;
+      document.getElementById('close-session-btn').classList.remove('hidden');
+      startCountdown(sess.expires_at);
+  }
+
+  async function generateAttendanceCode() {
+      const semId = document.getElementById('semester-select').value;
+      const deptId = document.getElementById('department-select').value;
+      const sectionId = document.getElementById('section-select').value;
+
+      if (!semId || !deptId || !sectionId) {
+          alert('Please select Semester, Department, and Section first.');
+          return;
+      }
+
+      const radius = document.getElementById('radius-input').value;
+      const durationMinutes = parseInt(document.getElementById('duration-minutes-input').value, 10) || 0;
+      const durationSeconds = parseInt(document.getElementById('duration-seconds-input').value, 10) || 0;
+
+      if (durationMinutes < 0 || durationSeconds < 0 || durationSeconds > 59) {
+          alert('Please enter valid minutes (0-60) and seconds (0-59).');
+          return;
+      }
+
+      const totalSeconds = (durationMinutes * 60) + durationSeconds;
+      if (totalSeconds < 5 || totalSeconds > 3600) {
+          alert('Code validity must be between 5 seconds and 60 minutes.');
+          return;
+      }
+
+      const btn = document.getElementById('generate-otp-btn');
+      btn.disabled = true;
+      btn.textContent = 'Generating...';
+
+      try {
+          const res = await fetch('/attendance/api/generate-code', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                  section_id: sectionId,
+                  radius_meters: radius,
+                  duration_minutes: durationMinutes,
+                  duration_seconds: durationSeconds,
+                  latitude: currentLat,
+                  longitude: currentLng
+              })
+          });
+          const data = await res.json();
+          if (data.success) {
+              renderActiveSession(data);
+          } else {
+              alert(data.message || data.error || 'Failed to generate code');
+          }
+      } catch (e) {
+          alert('Network error while generating attendance code.');
+      } finally {
+          btn.disabled = false;
+          btn.textContent = 'Generate Geofenced Attendance Code';
+      }
+  }
+
+  async function closeActiveSession() {
+      if (!activeSessionId) return;
+      const btn = document.getElementById('close-session-btn');
+      if (btn) btn.disabled = true;
+      try {
+          const res = await fetch(`/attendance/api/close-session/${activeSessionId}`, { method: 'POST' });
+          const data = await res.json();
+          if (data.success) {
+              renderActiveSession(null);
+          } else {
+              alert(data.message || 'Failed to close session.');
+          }
+      } catch (e) {
+          alert('Network error while closing session.');
+      } finally {
+          if (btn) btn.disabled = false;
+      }
+  }
+
+  async function submitStudentAttendance() {
+      const code = document.getElementById('attendance-code-input').value.trim().toUpperCase();
+      const banner = document.getElementById('student-result-banner');
+
+      if (code.length !== 6) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
+          banner.textContent = 'Please enter the 6-character attendance code.';
+          banner.classList.remove('hidden');
+          return;
+      }
+
+      if (currentLat === null || currentLng === null) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-amber-100 text-amber-800';
+          banner.textContent = 'Waiting for GPS location... Please allow location access and click Refresh GPS.';
+          banner.classList.remove('hidden');
+          refreshStudentGPS();
+          return;
+      }
+
+      if (!deviceFingerprint) {
+          deviceFingerprint = await computeDeviceFingerprint();
+      }
+
+      const btn = document.getElementById('mark-attendance-btn');
+      btn.disabled = true;
+      btn.textContent = 'Verifying Device, Geofence & Code...';
+
+      try {
+          const res = await fetch('/attendance/api/mark', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                  code: code,
+                  latitude: currentLat,
+                  longitude: currentLng,
+                  accuracy: currentAccuracy,
+                  device_fingerprint: deviceFingerprint
+              })
+          });
+          const data = await res.json();
+          banner.classList.remove('hidden');
+
+          if (data.success) {
+              banner.className = 'p-4 rounded-lg text-sm font-medium bg-emerald-100 text-emerald-800';
+              banner.textContent = data.message;
+              document.getElementById('attendance-code-input').value = '';
+              loadAttendanceData();
+          } else {
+              banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
+              banner.textContent = data.message || data.error || 'Attendance rejected.';
+          }
+      } catch (e) {
+          banner.className = 'p-4 rounded-lg text-sm font-medium bg-red-100 text-red-700';
+          banner.textContent = 'Network error while submitting attendance.';
+          banner.classList.remove('hidden');
+      } finally {
+          btn.disabled = false;
+          btn.textContent = 'Verify Device, Location & Mark Attendance';
+      }
+  }
+
+  async function loadAttendanceData() {
+      try {
+          const res = await fetch('/attendance/api/records');
+          const data = await res.json();
+
+          if (data.active_session) {
+              renderActiveSession(data.active_session);
+          }
+
+          const tbody = document.getElementById('attendance-table-body');
+          if (!data.records || data.records.length === 0) {
+              tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-center text-gray-500">No attendance records yet.</td></tr>';
+              return;
+          }
+
+          tbody.innerHTML = data.records.map(r => {
+              const distText = r.distance_meters !== null && r.distance_meters !== undefined
+                  ? `${r.distance_meters} m`
+                  : '-';
+              const hmacBadge = r.integrity_verified === true
+                  ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">HMAC Valid</span>'
+                  : r.integrity_verified === false
+                  ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">TAMPERED</span>'
+                  : '<span class="text-xs text-gray-400">Unsigned</span>';
+
+              return `<tr>
+                  <td class="px-4 py-3 font-medium">${esc(r.student_name)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.section)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.subject)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.room)}</td>
+                  <td class="px-4 py-3 text-xs">${esc(r.date)} ${esc(r.marked_at)}</td>
+                  <td class="px-4 py-3 text-xs font-mono">${esc(distText)}</td>
+                  <td class="px-4 py-3 text-xs font-mono text-indigo-600">${esc(r.device_id)}</td>
+                  <td class="px-4 py-3">${hmacBadge}</td>
+              </tr>`;
+          }).join('');
+      } catch (e) {
+          console.error(e);
+      }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+      initDeviceFingerprint();
+      initTeacherGPS();
+      refreshStudentGPS();
+      loadAttendanceData();
+  });
+</script>
+{% endblock %}
